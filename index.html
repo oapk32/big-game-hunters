@@ -2676,7 +2676,7 @@ function placeObstacles() {
     const T2 = REGIONS[MAP.futureRegion], tx = T2.cx * TILE + 8, ty = T2.cy * TILE + 8;
     for (let k = 0; k < 8; k++) { const a = k / 8 * TAU + 0.2; obstacles.push({ x: tx + Math.cos(a) * 7.2 * TILE, y: ty + Math.sin(a) * 6.4 * TILE, type: k % 2 ? 'jpillar' : 'jidol', v: k % 3, r: 6 }); }
     for (const v of vines) for (const [ex, ey, ox, oy] of [[v.ax, v.ay, v.bx, v.by], [v.bx, v.by, v.ax, v.ay]]) { const d = Math.hypot(ox - ex, oy - ey) || 1; obstacles.push({ x: ex - (ox - ex) / d * 12, y: ey - (oy - ey) / d * 12 - 2, type: 'vinepost', v: 0, r: 4 }); }
-    let fi = 0; for (const o of obstacles) if (o.type === 'banana' && (fi < 3 || R() < 0.45)) { o.fruit = true; o.fruitI = fi++; }
+    let fi = 0; for (const o of obstacles) if (o.type === 'banana' && fi < 3) { o.fruit = true; o.fruitI = fi++; } // v22: jen 3 ovocné stromy
   }
   if (icy) icePlace(R);
   if (icy) for (let i = campfires.length - 1; i >= 0; i--) if (!campfires[i].camp) campfires.splice(i, 1); // v96: na ledu jen hráčský tábor (a pochodně)
@@ -7495,7 +7495,7 @@ function makeProps() {
   const ok = (x, y) => !circleSolid(x, y, 12) && waterAt(x, y) < 0.36 && !forNear(x, y, o => Math.hypot(o.x - x, o.y - y) < o.r + 14) && (!camp || Math.hypot(camp.x - x, camp.y - y) > 110) && !out.some(q => Math.hypot(q.x - x, q.y - y) < 90);
   const place = (k, v, n, near) => { let got = 0, tries = 0; while (got < n && tries++ < 2500) { let x, y; if (near) { const a = R() * TAU, d = (0.35 + R() * 0.5) * ARENA_R * TILE; x = LAIR.x + Math.cos(a) * d; y = LAIR.y + Math.sin(a) * d; } else { x = 40 + R() * (WW - 80); y = 40 + R() * (WH - 80); } if (!ok(x, y)) continue; out.push({ k, v, x, y, on: 1, t: 0, hx: x, hy: y, ph: R() * 6 }); got++; } };
   if (pod) { place('pod', pod, 9, false); place('pod', pod, 3, true); }
-  if (shr) place('shrine', shr, shr === 'spore' ? 4 : 6, false);
+  if (shr) place('shrine', shr, shr === 'spore' ? 4 : shr === 'cactus' ? 2 : MAP.theme === 'jungle' ? 4 : 6, false); // v22: méně léčení (kaktusy 2, prameny v džungli 4)
   return out;
 }
 function explodePod(q, src) {
@@ -10813,7 +10813,7 @@ const STORY = [
 ];
 const storyReward = i => ({ xp: 20 + i * 10, gold: Math.round(Math.round(5 + i * 15 / (STORY.length - 1))/2) });
 function storyState() { save.story = save.story || { i: 0, st: 'new', v: 2, done: {} }; if (save.story.i >= STORY.length && save.story.v === 2) save.storyDone = true; return save.story; }
-const heroicOn = () => !!(save.storyDone && save.difficulty === 'heroic');
+const heroicOn = () => !!(save.storyDone && (save.difficulty === 'heroic' || save.difficulty === 'mythic')); // v22: Mythical běží nad Heroic
 function storyMaps(Q) { const k = Q.kinds[0]; if (k === 'titan') return [MAPS.desert]; const main = Object.values(MAPS).filter(M => M.bosses.includes(k)), ev = Object.values(MAPS).filter(M => !M.town && (M.events || []).some(e => e.boss === k) && !M.bosses.includes(k)); return main.concat(ev); }
 function storyBossName(Q) { return Q.kinds.length > 1 ? 'Spider Queen and King' : BOSS_DEF[Q.kinds[0]].name; }
 function storyAccept() {
@@ -12284,7 +12284,7 @@ function killBoss(o, src) {
   world.fx.push({ kind: 'bossdie', x: o.x, y: o.y, t: 0, life: 1.2 }); burst(o.x, o.y, 20, 40, [...(o.blood || ['#8a2420']), '#ffd84a', '#ffffff'], 200, 1, { up: 120 });
   if (!left.length) slowmo = 1.2;
   burst(o.x, o.y, 30, 40, o.blood, 140, 1, { up: 120 });
-  for (const p of world.players) gainXp(p, o.def.xp * (o.heroic ? 2 : 1), o.x, o.y - 40);
+  for (const p of world.players) gainXp(p, o.def.xp * (o.myth ? 5 : o.heroic ? 2 : 1), o.x, o.y - 40);
   for (const b of left) {
     if (o.roamer || b.roamer) continue;
     if (FROST_K.has(o.kind) || FROST_K.has(b.kind)) { frostMateDied(o, b); continue; }
@@ -13909,7 +13909,7 @@ function killMob(e, src) {
   burst(e.x, e.y, e.def.h, 16, e.blood, 80, 0.7, { up: 50 }); Sfx.thud();
   const p = src || localPlayer();
   if (isMe(p)) countKill(e.kind); else if (Net.role === 'host') Net.ev('kill', { to: p.id, kind: e.kind });
-  gainXp(p, e.def.xp, e.x, e.y - 12); if (e.def.buff) giveBuff(p, e.def.buff);
+  gainXp(p, e.def.xp * (typeof mythicHunt === 'function' && mythicHunt() ? 5 : 1), e.x, e.y - 12); if (e.def.buff) giveBuff(p, e.def.buff);
   const meat = e.add ? (Math.random() < 0.05 ? 1 : 0) : Math.floor(Math.random() * 3);
   for (let k = 0; k < meat; k++) dropLoot('meat', e.x, e.y + 2);
 }
@@ -22519,7 +22519,7 @@ function canLeadMob(e){
   return !e.zl&&!e.zJ&&!(e.zRise>0)&&!(e.huntNetT>0)&&!e.huntBound&&!e.gone&&
     (e.state==='chase'||e.state==='wander')&&!(Math.abs(e.kx||0)+Math.abs(e.ky||0)>1);
 }
-const NET_V = 104;
+const NET_V = 105;
 const INPUT_SEQ_INDEX = 18; // hold2 remains at index 17.
 const HORDE_SNAP_TAG = -1;
 const NET_COSM = new Set(['impact', 'hitspark', 'hitline', 'phit', 'launch', 'nsoul', 'samcut', 'cast']);
@@ -31925,11 +31925,11 @@ function gmAnimate() {
 }
 
 // ---------- Mythical difficulty (prepared, locked) + hunt briefing window ----------
-const MYTHIC_READY = false; // switch on when the Mythical rules are in
+const MYTHIC_READY = true; // v22: Mythical rules live in 98_mythic.js
 {
   const diff = document.querySelector('#scr-map .diff');
   if (diff && !document.getElementById('diff-mythic')) { const b = document.createElement('button'); b.type = 'button'; b.id = 'diff-mythic'; b.className = 'locked'; b.setAttribute('aria-pressed', 'false'); b.innerHTML = 'Mythical<small>soon</small>'; b.title = 'Mythical – the hardest hunts in the land. Coming soon.'; diff.appendChild(b);
-    b.addEventListener('click', () => { if (!MYTHIC_READY) { showToast('Mythical difficulty is coming soon. Finish Heroic and get ready…', 'hot'); try { Sfx.necNo(); } catch (e) {} } }); }
+    b.addEventListener('click', () => { if (typeof mythicPick === 'function') mythicPick(); }); }
 }
 let HB = null;
 function huntBriefClose() { if (HB) { HB.remove(); HB = null; } }
@@ -31939,7 +31939,7 @@ function openHuntBrief(id) {
   const col = card.closest('.map-col'), h = typeof heroicOn === 'function' && heroicOn();
   const name = (card.querySelector('b') || {}).textContent || M.name, tag = (card.querySelector('em') || {}).textContent || '', list = (card.querySelector('ul') || {}).innerHTML || '';
   const tg = [...(col ? col.querySelectorAll('.tgt button[data-tgt]') : [])].filter(b => !b.hidden);
-  const om = typeof ORE_MAP !== 'undefined' && ORE_MAP[id], ores = om ? PROSPECT_ORES.map((k, i) => om[i] > 0 ? `<span><canvas width="14" height="14" data-mat="${k}"></canvas>${MAT_NAMES[k]} ${om[i]}%</span>` : '').join('') : '';
+  const om = (h && typeof ORE_MAP_HEROIC !== 'undefined' && ORE_MAP_HEROIC[id]) || (typeof ORE_MAP !== 'undefined' && ORE_MAP[id]), ores = om ? PROSPECT_ORES.map((k, i) => om[i] > 0 ? `<span><canvas width="14" height="14" data-mat="${k}"></canvas>${MAT_NAMES[k]} ${om[i]}%</span>` : '').join('') : '';
   const best = save.bestBy && save.bestBy[id] ? `Your best: ${fmtTime(save.bestBy[id])}` : 'Not hunted yet';
   const cl = Net.role === 'client';
   HB = document.createElement('div'); HB.className = 'hb-wrap';
@@ -31947,8 +31947,8 @@ function openHuntBrief(id) {
     ${tg.length > 1 ? `<h4>Target</h4><div class="hb-tg">${tg.map((b, i) => `<button type="button" data-hb="tgt" data-i="${i}" class="${b.getAttribute('aria-pressed') === 'true' ? 'on' : ''}" ${b.disabled ? 'disabled' : ''}>${b.textContent}</button>`).join('')}</div>` : ''}
     <h4>Difficulty</h4><div class="hb-diff">
       <button type="button" data-hb="normal" class="${!h ? 'on' : ''}" ${cl ? 'disabled' : ''}>Normal<small>The standard hunt.</small></button>
-      <button type="button" data-hb="heroic" class="her ${h ? 'on' : ''}" ${cl || !save.storyDone ? 'disabled' : ''}>${save.storyDone ? '' : '🔒 '}Heroic<small>${save.storyDone ? '3× boss health & damage, 2× XP, Heroic souls.' : 'Finish the mayor\'s story to unlock.'}</small></button>
-      <button type="button" data-hb="mythic" class="myth" ${MYTHIC_READY ? '' : 'disabled'}>🔒 Mythical<small>Coming soon – the hardest hunts.</small></button></div>
+      <button type="button" data-hb="heroic" class="her ${h && !(typeof mythicOn === 'function' && mythicOn()) ? 'on' : ''}" ${cl || !save.storyDone ? 'disabled' : ''}>${save.storyDone ? '' : '🔒 '}Heroic<small>${save.storyDone ? '3× boss health & damage, 2× XP, Heroic souls.' : 'Finish the mayor\'s story to unlock.'}</small></button>
+      <button type="button" data-hb="mythic" class="myth ${typeof mythicOn === 'function' && mythicOn() ? 'on' : ''}" ${cl || !save.storyDone ? 'disabled' : ''}>${save.storyDone ? '' : '🔒 '}Mythical<small>${save.storyDone ? 'Bosses: 2× Heroic health, 1.5× damage, 25% faster. 5× XP.' : 'Finish the mayor\'s story to unlock.'}</small></button></div>
     ${ores ? `<h4>Ore in this area</h4><div class="hb-ore">${ores}</div><p class="hb-best" style="margin:6px 0 0">Bring ore to Grimm the blacksmith – Prospecting can turn it into gems.</p>` : ''}
     <div class="hb-btns"><button class="btn ghost" type="button" data-hb="back">Back</button><span class="hb-best">${best}</span><button class="btn" type="button" data-hb="go" ${cl ? 'disabled' : ''}>${cl ? 'The host picks' : 'Start the hunt'}</button></div></div>`;
   document.body.appendChild(HB);
@@ -31959,7 +31959,7 @@ function openHuntBrief(id) {
     const b = e.target.closest('[data-hb]'); if (!b || b.disabled) return; const a = b.dataset.hb;
     if (a === 'back') huntBriefClose();
     else if (a === 'go') { huntBriefClose(); travelTo(id); }
-    else if (a === 'normal' || a === 'heroic') { const d = document.getElementById('diff-' + a); if (d) d.click(); openHuntBrief(id); }
+    else if (a === 'normal' || a === 'heroic' || a === 'mythic') { const d = document.getElementById('diff-' + a); if (d) d.click(); openHuntBrief(id); }
     else if (a === 'tgt') { const o = tg[+b.dataset.i]; if (o) o.click(); openHuntBrief(id); }
   });
   try { Sfx.tone(520, 700, 0.06, 'triangle', 0.03); } catch (e) {}
@@ -31972,6 +31972,59 @@ function openHuntBrief(id) {
   }, true);
   addEventListener('keydown', e => { if (HB && e.key === 'Escape') { e.stopPropagation(); huntBriefClose(); } }, true);
   const _sm = setMode; setMode = function (m) { if (m !== 'map') huntBriefClose(); return _sm.apply(this, arguments); };
+}
+// ==== 98_mythic.js ====
+// ---------- v22 (Claude): MYTHICAL difficulty – runs on top of Heroic ----------
+// Bosses: 2× Heroic health (parts too), 1.5× Heroic damage, 25% faster (movement, attacks, cooldowns). 5× XP (bosses and monsters on the hunt).
+// The Grave Horde: zombies get the same health/damage/speed multipliers. Host-only; clients learn it from the synced `myth` flag.
+const MYTH = { hp: 2, dmg: 1.5, speed: 1.25, xp: 5 };
+const mythicOn = () => !!(save.storyDone && save.difficulty === 'mythic');
+const mythicHunt = () => !MAP.town && (Net.role === 'client' ? world.enemies.some(e => e.boss && e.myth) : mythicOn());
+E_KEYS.push('myth');
+{
+  const _her = heroicize;
+  heroicize = function (o) {
+    const r = _her(o);
+    if (o && o.heroic && !o.myth && mythicOn() && Net.role !== 'client' && !MAP.town && !(MAP.arena)) {
+      o.myth = 1; o.hp = o.maxHp = o.chip = Math.round(o.maxHp * MYTH.hp); o.dmgMul *= MYTH.dmg;
+      for (const q of Object.values(o.parts || {})) q.max = Math.round(q.max * MYTH.hp);
+      o.name = 'Mythical ' + o.def.name;
+    }
+    return r;
+  };
+  const _ub = updateBoss;
+  updateBoss = function (o, dt) { if (!o.myth) return _ub(o, dt); const ft = o.fightTime; _ub(o, dt * MYTH.speed); if (o.aggro && o.fightTime > ft) o.fightTime = ft + dt; };
+  const _hs = hordeSpawn;
+  hordeSpawn = function (o, zs) {
+    const n0 = world.enemies.length, r = _hs.apply(this, arguments);
+    if (o && o.myth) for (let i = n0; i < world.enemies.length; i++) { const e = world.enemies[i]; if (!e.zH || e.myth) continue; e.myth = 1; e.maxHp = e.hp = e.chip = Math.round(e.maxHp * MYTH.hp); e.dmgMul *= MYTH.dmg; }
+    return r;
+  };
+  const _um = updateMob; updateMob = function (e, dt) { return _um(e, e.myth ? dt * MYTH.speed : dt); };
+  const _hl = huntLabel; huntLabel = function (id) { const s = _hl(id); return mythicOn() ? s.replace(/^Heroic /, 'Mythical ') : s; };
+  // purple-gold aura on top of the heroic glow
+  const _hg = drawHeroicGlow;
+  drawHeroicGlow = function (e) {
+    _hg(e); if (!e.myth || e.state === 'dead') return;
+    const x = Math.round(e.x - cam.x), y = Math.round(e.y - cam.y), r = (e.r || 12) * 1.9, sa = ctx.globalAlpha;
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.2 + 0.08 * Math.sin(rtime * 4); ctx.drawImage(GLOW_P, x - r, y - r * 0.6, r * 2, r * 1.2); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = sa;
+    if (Math.random() < 0.25) part(e.x + rr(-e.r, e.r), e.y, rr(0, 24), rr(-6, 6), 0, rr(20, 40), 0.8, pick(['#c89aff', '#ffd27a', '#8a4ac8']), 1, -20, 0);
+  };
+}
+function mythicPick() {
+  if (Net.role === 'client') return;
+  if (!save.storyDone) { showToast('Mythical unlocks once you finish the mayor\'s story on Normal.', 'hot'); try { Sfx.necNo(); } catch (e) {} return; }
+  save.difficulty = 'mythic'; try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {}
+  try { Sfx.tone(196, 392, 0.3, 'sawtooth', 0.04); Sfx.tone(523, 784, 0.4, 'triangle', 0.04, 0.12); } catch (e) {}
+  diffUI();
+}
+{
+  const _du = diffUI;
+  diffUI = function () {
+    _du(); const m = mythicOn(), b = document.getElementById('diff-mythic'), hb = document.getElementById('diff-heroic');
+    if (b) { b.setAttribute('aria-pressed', String(m)); b.classList.toggle('locked', !save.storyDone); b.innerHTML = 'Mythical' + (save.storyDone ? '' : '<small>locked</small>'); b.title = save.storyDone ? 'Mythical: bosses have 2× Heroic health, 1.5× damage and are 25% faster. 5× experience.' : 'Finish the mayor\'s story on Normal to unlock'; }
+    if (m && hb) hb.setAttribute('aria-pressed', 'false');
+  };
 }
 /*FROST_END*/
 {
@@ -32028,6 +32081,8 @@ const ORE_MAP = {
   frost: [30, 35, 25, 10],
   volcano: [20, 40, 28, 12],
 };
+// v22: Heroic – o něco lepší rudy (méně mědi, víc zlata a diamantů, zbytek železo)
+const ORE_MAP_HEROIC = { swamp: [80, 16, 4, 0], cave: [68, 18, 12, 2], desert: [53, 20, 20, 7], jungle: [45, 22, 24, 9], transyl: [40, 22, 27, 11], frost: [27, 27, 33, 13], volcano: [18, 29, 37, 16] };
 const ORE_REACH = 34, ORE_HIT_DELAY = 0.42;
 const ORE_ART = {
 bileDart:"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",
@@ -32174,7 +32229,7 @@ function rollOreTier(weights, roll = Math.random() * 100) {
   return weights.findIndex(weight => (total += weight) > roll);
 }
 function placeOre(startX, startY) {
-  const weights = ORE_MAP[MAP.id];
+  const weights = (heroicOn() && ORE_MAP_HEROIC[MAP.id]) || ORE_MAP[MAP.id];
   if (!weights) return [];
   const distances = orePathField(startX, startY);
   if (!distances) return [];
