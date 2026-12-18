@@ -22519,7 +22519,7 @@ function canLeadMob(e){
   return !e.zl&&!e.zJ&&!(e.zRise>0)&&!(e.huntNetT>0)&&!e.huntBound&&!e.gone&&
     (e.state==='chase'||e.state==='wander')&&!(Math.abs(e.kx||0)+Math.abs(e.ky||0)>1);
 }
-const NET_V = 106;
+const NET_V = 107;
 const INPUT_SEQ_INDEX = 18; // hold2 remains at index 17.
 const HORDE_SNAP_TAG = -1;
 const NET_COSM = new Set(['impact', 'hitspark', 'hitline', 'phit', 'launch', 'nsoul', 'samcut', 'cast']);
@@ -32035,6 +32035,402 @@ function mythicPick() {
     if (m && hb) hb.setAttribute('aria-pressed', 'false');
   };
 }
+// ==== 98z_v25.js ====
+// ---------- v25 (Claude): one champion technique per character + Heroic aura "Spectral Colossus" ----------
+// 1) Only one champion technique can be active per class. Turning one on (or forging it) switches the others of that class off.
+function champOneFix(cls) {
+  const own = save.champ || {}; let kept = false;
+  for (const [id] of champFor(cls)) { if (own[id] !== 1) continue; if (kept) own[id] = 2; kept = true; }
+}
+for (const c of CLASSES) try { champOneFix(c); } catch (e) {}
+{
+  const _ca = champAct;
+  champAct = function (act, id) {
+    const C = CHAMP[id], before = C ? champFor(C.cls).filter(([k]) => (save.champ || {})[k] === 1 && k !== id).map(([k]) => k) : [];
+    _ca(act, id);
+    if (!C || (save.champ || {})[id] !== 1) return;
+    const own = save.champ, off = before.filter(k => own[k] === 1);
+    for (const k of off) own[k] = 2;
+    if (off.length) { try { showToast(`${off.map(k => CHAMP[k].name).join(', ')} turned off – only one champion technique per character.`, 'hot'); } catch (e) {} try { persist(); } catch (e) {} if (Net.role !== 'solo') try { Net.pushMine(); } catch (e) {} renderVarg(); }
+  };
+  const _rv = renderVarg;
+  renderVarg = function () {
+    _rv(); const el = $('varg-body'); if (!el || champFor(save.cls).length < 2) return;
+    const list = el.querySelector('.c-list'); if (list && !el.querySelector('.c-one')) list.insertAdjacentHTML('beforebegin', '<p class="m-meta c-one" style="margin:6px 0;font-weight:700">Only one champion technique can be active at a time – turning one on switches the other off.</p>');
+  };
+  // network: a player never sends more than one technique per class
+  const _cs = champStr;
+  champStr = function () { const own = save.champ || {}, seen = {}; return Object.keys(own).filter(k => own[k] === 1 && CHAMP[k] && !seen[CHAMP[k].cls] && (seen[CHAMP[k].cls] = 1)).join(','); };
+  const _cp = champParse;
+  champParse = function (s) { const o = _cp(s), seen = {}; for (const k of Object.keys(o)) { const c = CHAMP[k] && CHAMP[k].cls; if (seen[c]) delete o[k]; else seen[c] = 1; } return o; };
+}
+
+// 2) Heroic aura "Spectral Colossus": a translucent 1.5× ghost of your own character stands behind you and mirrors every move and cast.
+AURAS.push({ id: 'hghost', heroic: true, base: 'arcane', name: 'Spectral Colossus', desc: 'A towering, translucent ghost of yourself – half again your size, glowing ice-blue and spirit-green – stands at your back and mirrors every step and every cast.', col: '#9affe0' });
+const GHOST = { c: null, g: null, w: 0, h: 0 };
+function ghostSprite(src, sw, sh) {
+  if (!GHOST.c || GHOST.w !== sw || GHOST.h !== sh) { const [c, g] = mkCanvas(sw, sh); GHOST.c = c; GHOST.g = g; GHOST.w = sw; GHOST.h = sh; }
+  const g = GHOST.g; g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, sw, sh); g.drawImage(src, 0, 0);
+  g.globalCompositeOperation = 'source-atop'; const gr = g.createLinearGradient(0, 0, 0, sh); gr.addColorStop(0, '#bff4ff'); gr.addColorStop(0.5, '#5ad0f0'); gr.addColorStop(1, '#4af0a0'); g.fillStyle = gr; g.globalAlpha = 0.82; g.fillRect(0, 0, sw, sh); g.globalAlpha = 1; g.globalCompositeOperation = 'destination-in'; g.drawImage(src, 0, 0);
+  g.globalCompositeOperation = 'source-over'; return GHOST.c;
+}
+HAURA_FN.hghost = function (p, x, y, layer) {
+  const T = rtime + auraSeed(p), cx = Math.round(x), cy = Math.round(y), sa = ctx.globalAlpha;
+  const shop = p.id === 'shop', S = 1.5 + 0.035 * Math.sin(T * 1.4); // jemné „dýchání“ i v klidu
+  if (layer) { // před postavou jen jemné jiskry duše
+    if (!shop && Math.random() < 0.18) part(p.x + rr(-12, 12), p.y - rr(10, 40), 0, rr(-4, 4), -14, 0, rr(0.6, 1.1), pick(['#bff8ff', '#9affe0', '#ffffff']), 1, -6, 0);
+    return;
+  }
+  const stealth = p.cls === 'rogue' && p.stealthT > 0 ? (isMe(p) ? 0.42 : 0.28) : 1;
+  // zdroj: aktuální obrysovaný sprite postavy (drawPlayer0 ho právě namaloval) nebo portrét v obchodě
+  let src, sw, sh, ox, oy;
+  if (shop) { if (typeof shopPort === 'undefined' || !shopPort) return; src = shopPort; sw = shopPort.width; sh = shopPort.height; ox = 14; oy = 27; }
+  else { src = PCO; sw = PCW; sh = PCH; ox = POX; oy = POY; }
+  const G = ghostSprite(src, sw, sh), bob = Math.sin(T * 1.6) * 1.5, lift = 3 + bob, face = shop ? 1 : (p.face < 0 ? -1 : 1);
+  // podlaha: slabý duchovní kruh
+  hAdd(); ctx.globalAlpha = stealth * (0.16 + 0.05 * Math.sin(T * 2.2)); ctx.drawImage(GLOW_T, cx - 22, cy - 9, 44, 16); hNorm();
+  ctx.save(); ctx.translate(cx, cy - lift); ctx.scale(face * S, S);
+  // tělo ve třech pásech s jemným vlněním (éterický vzhled)
+  const bands = 6, bh = Math.ceil(sh / bands);
+  for (let i = 0; i < bands; i++) {
+    const sy = i * bh, h = Math.min(bh, sh - sy); if (h <= 0) break;
+    const wob = Math.sin(T * 3 + i * 0.9) * 0.6;
+    const wave = Math.max(0, Math.sin(T * 1.8 - (bands - i) * 0.7)); // vlna světla stoupá od nohou k hlavě
+    ctx.globalAlpha = stealth * (0.40 + 0.05 * Math.sin(T * 2 + i) + 0.14 * wave) * (1 - i / bands * 0.4);
+    ctx.drawImage(G, 0, sy, sw, h, -ox + wob, -oy + sy, sw, h);
+  }
+  // zářivý okraj (aditivně, posunuté kopie)
+  hAdd(); ctx.globalAlpha = stealth * (0.16 + 0.05 * Math.sin(T * 4));
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) ctx.drawImage(G, -ox + dx, -oy + dy);
+  hNorm(); ctx.restore();
+  // stoupající cáry duše z obrysu
+  if (!shop && Math.random() < 0.3) part(p.x + rr(-10, 10), p.y - rr(6, 44), 0, rr(-3, 3), -18, 0, rr(0.7, 1.2), pick(['#bff8ff', '#7affc0', '#d8fcff']), 1, -10, 0);
+  ctx.globalAlpha = sa;
+};
+// ==== 99_wings3.js ====
+// ===================== v25: TŘI NOVÁ PRÉMIOVÁ KŘÍDLA (200 g) – Dawnthread, Pyre Ascendant, Nightvault =====================
+// Položky 'x_lumen' | 'x_pyre' | 'x_star' (cat 'wings'); základní malíř křídel je ignoruje (id začíná 'x_').
+// Kreslí se obalením drawCosmetics (vrstva 0 = za postavou; kometa Nightvault přelétá i před postavou ve vrstvě 1).
+// Každé křídlo = jedna strana (pravá) jako předpočítaný snímek, levá se kreslí zrcadlově.
+// Snímky se cachují podle (fáze, náklon při chůzi L -2..2, rozžhavení / chůze F 0..2, měřítko); generuje se líně, max. ~W3_BUDGET_MS ms za frame.
+const W3_ITEMS = [
+  { id: 'x_lumen', cat: 'wings', name: 'Dawnthread Wings', desc: 'Seven ribbons of living dawn unfurl from your shoulders and ripple in a slow, solemn beat, shedding motes of light.', col: '#dff6ff' },
+  { id: 'x_pyre', cat: 'wings', name: 'Pyre Ascendant', desc: 'Towering wings of roaring flame lick at the sky from a white-hot heart between your shoulders – and flare higher with every stride.', col: '#ff9a3a' },
+  { id: 'x_star', cat: 'wings', name: 'Nightvault Wings', desc: 'Wings cut from the midnight sky: constellations glimmer across them while a comet circles your shoulders.', col: '#8a9cff' },
+];
+const W3_ERR = window.__w3Err = [];
+const W3_BUDGET_MS = 4; // ms na generování nových snímků za jeden frame (pak se použije nejbližší hotový)
+let W3A = 1, W3_GEN = { t: -1, ms: 0 };
+const w3a = a => { ctx.globalAlpha = Math.max(0, Math.min(1, W3A * a)); };
+const w3Add = () => { ctx.globalCompositeOperation = 'lighter'; }, w3Norm = () => { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = W3A; };
+const w3Px = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); };
+const w3Col = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const w3Sm = u => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
+function w3Hash(i, j, s) { let h = (i * 374761393 + j * 668265263 + s * 1442695041) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+// hodnotový šum, periodický v ose y (perioda py buněk) -> plynulá smyčka snímků
+function w3Noise(x, y, py, s) {
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  const Y0 = ((yi % py) + py) % py, Y1 = (Y0 + 1) % py, a = w3Hash(xi, Y0, s), b = w3Hash(xi + 1, Y0, s), c = w3Hash(xi, Y1, s), d = w3Hash(xi + 1, Y1, s);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+function w3Img(W, H) { return { W, H, d: new Uint8ClampedArray(W * H * 4) }; }
+function w3Set(b, x, y, c, a) { if (x < 0 || y < 0 || x >= b.W || y >= b.H) return; const i = (y * b.W + x) * 4; b.d[i] = c[0]; b.d[i + 1] = c[1]; b.d[i + 2] = c[2]; b.d[i + 3] = a == null ? 255 : a; }
+function w3Canvas(b) { const [cv, g] = mkCanvas(b.W, b.H), id = g.createImageData(b.W, b.H); id.data.set(b.d); g.putImageData(id, 0, 0); return cv; }
+
+// stav hráče: vyhlazený pohyb (mv 0..1), náklon (lx -1..1) a nasčítaná fáze mávání
+const W3_ST = {};
+function w3State(p, layer, speed) {
+  if (p.id === 'shop') return { mv: 0, lx: 0, ph: rtime * speed + auraSeed(p) };
+  let s = W3_ST[p.id]; if (!s || Math.abs(rtime - s.lt) > 1) s = W3_ST[p.id] = { mv: 0, lx: 0, ph: auraSeed(p), lt: rtime };
+  if (!layer) {
+    const dt = clamp(rtime - s.lt, 0, 0.1), v = Math.hypot(p.vx || 0, p.vy || 0), mvT = v > 12 ? 1 : 0, lxT = v > 12 ? clamp((p.vx || 0) / 70, -1, 1) : 0, k = 1 - Math.exp(-6 * dt);
+    s.lt = rtime; s.mv += (mvT - s.mv) * k; s.lx += (lxT - s.lx) * k; s.ph += dt * speed * (1 + 0.6 * s.mv);
+  }
+  return s;
+}
+// líná cache snímků s rozpočtem: když je rozpočet vyčerpán, vezme nejbližší hotový snímek
+function w3Frame(D, f, L, F, sc) {
+  const C = D.cache, key = f + '|' + L + '|' + F + '|' + sc; if (C[key]) return C[key];
+  if (W3_GEN.t !== rtime) { W3_GEN.t = rtime; W3_GEN.ms = 0; }
+  if (W3_GEN.ms > W3_BUDGET_MS) {
+    const alt = [[L, F - Math.sign(F)], [L - Math.sign(L), F], [L - Math.sign(L), F - Math.sign(F)], [0, F], [0, 0]];
+    for (const [l, ff] of alt) { const e = C[f + '|' + l + '|' + ff + '|' + sc]; if (e) return e; }
+    for (let d = 1; d < D.N; d++) { const g = (f + D.N - d) % D.N, e = C[g + '|' + L + '|' + F + '|' + sc] || C[g + '|0|0|' + sc]; if (e) return e; }
+  }
+  const t0 = performance.now(), e = C[key] = D.gen(f, L, F, sc); W3_GEN.ms += performance.now() - t0; return e;
+}
+// levá strana zrcadlově na (ax-1); pravá se kreslí na (ax+1); kotva = (OX, OY) uvnitř snímku
+function w3Mirror(cv, OX, OY, ax, ay) { ctx.save(); ctx.translate(ax - 1, 0); ctx.scale(-1, 1); ctx.drawImage(cv, -OX, ay - OY); ctx.restore(); }
+// strany: pravá má lokální náklon -L, levá +L (při chůzi doprava pravé křídlo přitáhne, levé vleče)
+function w3Sides(D, p, x, y, S, sc, draw) {
+  const f = Math.floor((S.ph % 1 + 1) % 1 * D.N) % D.N, L = Math.round(clamp(S.lx, -1, 1) * 2), F = Math.round(clamp(S.mv, 0, 1) * 2);
+  const R = w3Frame(D, f, -L, F, sc), Lf = L ? w3Frame(D, f, L, F, sc) : R, ax = Math.round(x), ay = Math.round(y) - 17 + (p.id === 'shop' ? 0 : cxBob(p));
+  draw(R, Lf, ax, ay, f, F);
+}
+
+// ======================= 1) DAWNTHREAD WINGS (x_lumen) =======================
+// 7 dlouhých stuh světla na každé straně: vějíř z lopatky, špičky se stáčejí ven a dolů jako fontána,
+// po stuze běží vlna (zvlnění) a stuha se „kroutí" (střídá se šířka 1–3 px). Bílo-ledové jádro, zlatý kořen, azurová záře.
+const LU = { N: 24, K: 7, A: [88, 74, 60, 46, 32, 17, 1], LEN: [43, 48, 44, 46, 39, 36, 28], CU: [-66, -72, -76, -76, -72, -64, -52],
+  W: 60, H: 66, OX: 5, OY: 51, cache: {} };
+const LU_C = { root: w3Col('#fff2c0'), core: w3Col('#ffffff'), core2: w3Col('#eefbff'), tip: w3Col('#cdf1ff'), eg: w3Col('#ffd98a'), ec: w3Col('#aee8ff'), ec2: w3Col('#6cc6f4'), ol: w3Col('#2a6cb0'), gc: w3Col('#3a9ccc'), gg: w3Col('#d8a040'), pu: w3Col('#fff6d8') };
+function lumenGeom(f, lam, fl) {
+  const ph = f / LU.N * TAU, lift = Math.sin(ph) * 7, out = [];
+  for (let k = 0; k < LU.K; k++) {
+    const L = LU.LEN[k] * (1 + 0.03 * fl + 0.03 * Math.sin(ph + k * 0.7)), amp = 7 + 5 * fl, pts = [];
+    let x = 1 + k * 0.2, y = -4 + k * 0.5; const lk = lift * (0.5 + 0.5 * k / (LU.K - 1));
+    for (let d = 0; d <= L; d += 0.5) {
+      const t = d / L, a = (LU.A[k] + lk + LU.CU[k] * Math.pow(t, 1.7) + amp * Math.sin(ph * (1 + k % 2) - t * 7.5 + k * 0.9) * Math.pow(t, 0.8)) * Math.PI / 180;
+      const dx = Math.cos(a), dy = -Math.sin(a), tw = Math.abs(Math.sin(ph * 2 - t * 8 + k * 1.7));
+      const pu = Math.abs(((t - (f / LU.N + k * 0.29)) % 1 + 1.5) % 1 - 0.5) < 0.035;
+      pts.push({ x: x + lam * 5 * t * t, y, t, nx: -dy, ny: dx, tw: pu ? 1 : tw, pu });
+      x += dx * 0.5; y += dy * 0.5;
+    }
+    out.push(pts);
+  }
+  return out;
+}
+const W3_DIST = []; for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) W3_DIST.push(Math.hypot(dx, dy));
+function lumenGen(f, L, F, sc) {
+  const W = Math.ceil(LU.W * sc), H = Math.ceil(LU.H * sc), OX = Math.round(LU.OX * sc), OY = Math.round(LU.OY * sc), G = lumenGeom(f, L / 2, F / 2);
+  const CLS = new Uint8Array(W * H), TT = new Float32Array(W * H).fill(2), PU = new Uint8Array(W * H), tips = [];
+  const mark = (x, y, c, t) => { if (x < 0 || y < 0 || x >= W || y >= H) return; const i = y * W + x; if (c > CLS[i]) CLS[i] = c; if (t < TT[i]) TT[i] = t; };
+  for (const pts of G) {
+    for (const q of pts) {
+      const X = q.x * sc + OX, Y = q.y * sc + OY, px = Math.floor(X), py = Math.floor(Y), t = q.t;
+      const hw = t < 0.8 ? (1 - t * 1.1) * (0.5 + 1.5 * q.tw) * (sc < 1 ? 0.8 : 1) + (q.pu ? 0.8 : 0) : q.pu ? 0.7 : 0;
+      mark(px, py, 2, t); if (q.pu && px >= 0 && py >= 0 && px < W && py < H) PU[py * W + px] = 1;
+      if (hw > 0.55) mark(Math.floor(X + q.nx), Math.floor(Y + q.ny), 1, t);
+      if (hw > 1.25) mark(Math.floor(X - q.nx), Math.floor(Y - q.ny), 1, t);
+    }
+    const e = pts[pts.length - 1]; tips.push([e.x * sc, e.y * sc]);
+  }
+  const b = w3Img(W, H), gl = w3Img(W, H), DM = new Float32Array(W * H).fill(9), DT = new Float32Array(W * H).fill(1);
+  // vzdálenost k nejbližší stuze (rozlití z pixelů stuh, okno 7×7)
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) { const i = py * W + px; if (!CLS[i]) continue; const t = TT[i];
+    for (let dy = -3; dy <= 3; dy++) { const Y = py + dy; if (Y < 0 || Y >= H) continue; for (let dx = -3; dx <= 3; dx++) { const X = px + dx; if (X < 0 || X >= W) continue; const j = Y * W + X, dd = W3_DIST[(dy + 3) * 7 + dx + 3]; if (dd < DM[j]) { DM[j] = dd; DT[j] = t; } } } }
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const i = py * W + px, c = CLS[i], t = TT[i];
+    if (c === 2) w3Set(b, px, py, PU[i] ? LU_C.pu : t < 0.1 ? LU_C.root : t < 0.72 ? LU_C.core : t < 0.9 ? LU_C.core2 : LU_C.tip, t > 0.9 ? 255 - (t - 0.9) * 1100 : 255);
+    else if (c === 1) w3Set(b, px, py, t < 0.14 ? LU_C.eg : t < 0.66 ? LU_C.ec : LU_C.ec2);
+    else {
+      const dmin = DM[i];
+      if (dmin === 1) w3Set(b, px, py, LU_C.ol, 120);                         // polopropustný obrys (čitelnost na sněhu / písku)
+      if (dmin < 3.1) w3Set(gl, px, py, DT[i] < 0.16 ? LU_C.gg : LU_C.gc, dmin < 1.5 ? 84 : dmin < 2.5 ? 36 : 14); // záře do 3 px
+    }
+  }
+  return { cv: w3Canvas(b), gl: w3Canvas(gl), OX, OY, tips };
+}
+const LU_D = { N: LU.N, cache: LU.cache, gen: lumenGen };
+function drawLumen(p, x, y, layer) {
+  if (layer) return;
+  const sc = p.id === 'shop' ? 0.7 : 1, S = w3State(p, layer, 0.36), T = rtime + auraSeed(p);
+  w3Sides(LU_D, p, x, y, S, sc, (R, Lf, ax, ay, f, F) => {
+    // měkké světlo za zády a teplý kořen
+    w3Add(); w3a(0.22 + 0.06 * Math.sin(T * 1.6)); ctx.drawImage(GLOW_B, ax - 34 * sc, ay - 40 * sc, 68 * sc, 56 * sc);
+    w3a(0.55); ctx.drawImage(GLOW_Y, ax - 8, ay - 9, 16, 14);
+    w3a(0.95); ctx.drawImage(R.gl, ax + 1 - R.OX, ay - R.OY); w3Mirror(Lf.gl, Lf.OX, Lf.OY, ax, ay);
+    w3Norm(); ctx.drawImage(R.cv, ax + 1 - R.OX, ay - R.OY); w3Mirror(Lf.cv, Lf.OX, Lf.OY, ax, ay);
+    // jiskry světla odplouvající ze špiček
+    w3Add(); const n = sc < 1 ? 8 : 12;
+    for (let i = 0; i < n; i++) {
+      const v = T * 0.3 + i / n, u = v % 1, cyc = Math.floor(v), h = w3Hash(i, cyc, 7), s = h < 0.5 ? -1 : 1, M = s > 0 ? R : Lf, k = Math.floor(w3Hash(i, cyc, 9) * 7) % M.tips.length, tp = M.tips[k];
+      const mx = ax + s * (1 + tp[0] + u * 5 * sc) + Math.sin(T * 2.1 + i) * 1.3, my = ay + tp[1] - u * 11 * sc;
+      w3a(Math.sin(u * Math.PI) * 0.95); w3Px(mx, my, 1, 1, i % 3 === 0 ? '#ffe9a0' : i % 3 === 1 ? '#ffffff' : '#a8eaff');
+      if (u > 0.2 && u < 0.45 && i % 4 === 0) { w3a(0.5 * Math.sin(u * Math.PI)); w3Px(mx - 1, my, 1, 1, '#7fd8ff'); w3Px(mx + 1, my, 1, 1, '#7fd8ff'); w3Px(mx, my - 1, 1, 1, '#7fd8ff'); w3Px(mx, my + 1, 1, 1, '#7fd8ff'); }
+    }
+    w3Norm();
+  });
+}
+
+// ======================= 2) PYRE ASCENDANT (x_pyre) =======================
+// Vějíř z plamene: obrys vějíře je rozbitý šumem, který stoupá vzhůru (periodicky -> 24snímková smyčka),
+// takže z horní hrany šlehají jazyky. Teplota roste k rameni: bílé jádro -> žlutá -> oranžová -> rudá -> tmavě rudý okraj.
+const PY = { N: 24, W: 57, H: 64, OX: 6, OY: 52, cache: {} };
+// plamenné „letky": [úhel° u kořene, délka, pološířka u kořene] – osa se po délce stáčí vzhůru (plamen stoupá)
+const PY_FE = [[80, 24, 3.8], [64, 32, 4.4], [48, 40, 4.8], [32, 45, 5.0], [16, 47, 5.0], [0, 43, 4.6], [-16, 33, 4.0]];
+const PY_C = ['#5a0e06', '#a82010', '#e04a16', '#ff7a1e', '#ffac2e', '#ffe070', '#fff8d8'].map(w3Col);
+function pyreGen(f, L, F, sc) {
+  const W = Math.ceil(PY.W * sc), H = Math.ceil(PY.H * sc), OX = Math.round(PY.OX * sc), OY = Math.round(PY.OY * sc), t = f / PY.N, ph = t * TAU, lam = L / 2, fl = F / 2;
+  const FV = new Float32Array(W * H), FT = new Float32Array(W * H).fill(1);
+  PY_FE.forEach(([a0, Ln0, hw0], k) => {
+    const Ln = Ln0 * (1 + 0.12 * fl) * (1 + 0.07 * Math.sin(ph * 2 + k * 2.1) + 0.04 * Math.sin(ph * 3 + k)), hw = hw0 * (1 + 0.1 * fl);
+    let x = 0.5 + k * 0.25, y = -5 + k * 1.4, a = a0;
+    for (let d = 0; d <= Ln; d += 0.6) {
+      const tt = d / Ln, aa = (a0 + (92 - a0) * 0.85 * Math.pow(tt, 1.1) + 5 * Math.sin(ph * 2 - tt * 5 + k * 1.3) * tt) * Math.PI / 180;
+      const r = (hw * Math.pow(1 - tt, 0.75) + 0.4) * sc, X = (x + lam * 8 * tt * tt) * sc + OX, Y = y * sc + OY;
+      for (let py = Math.floor(Y - r - 1); py <= Y + r + 1; py++) for (let px = Math.floor(X - r - 1); px <= X + r + 1; px++) {
+        if (px < 0 || py < 0 || px >= W || py >= H) continue; const dd = Math.hypot(px + 0.5 - X, py + 0.5 - Y), v = 1 - dd / (r + 0.6); if (v <= 0) continue;
+        const i = py * W + px; if (v > FV[i]) FV[i] = v; if (tt < FT[i]) FT[i] = tt;
+      }
+      x += Math.cos(aa) * 0.6; y -= Math.sin(aa) * 0.6;
+    }
+  });
+  const I = new Float32Array(W * H).fill(-1), HT = new Float32Array(W * H);
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const i = py * W + px, u = (px - OX + 0.5) / sc, v = (py - OY + 0.5) / sc, up = Math.max(0, -v), r = Math.hypot(u, v);
+    const n = 0.6 * w3Noise(u * 0.2 + 3, v * 0.09 + t * 5, 5, 11) + 0.4 * w3Noise(u * 0.42 + 7, v * 0.2 + t * 10, 10, 12);
+    const fv = FV[i], tt = FT[i], amp = 0.45 + 0.5 * Math.min(1, up / 30) + 0.25 * fl;
+    let val = fv * 1.25 + (n - 0.5) * amp * 1.5 * (0.4 + tt) - 0.16;
+    if (fv <= 0) val = -1;
+    if (u < -2) val = Math.min(val, (u + 5) / 3);
+    I[i] = val; HT[i] = fv * (1.25 - tt * 0.95) + 1.0 * Math.max(0, 1 - r / 14) + (n - 0.5) * 0.35;
+  }
+  const b = w3Img(W, H), tops = [];
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const i = py * W + px; if (I[i] <= 0) continue;
+    const edge = (px > 0 && I[i - 1] <= 0) || (px < W - 1 && I[i + 1] <= 0) || (py > 0 && I[i - W] <= 0) || (py < H - 1 && I[i + W] <= 0);
+    const h = HT[i]; let c = h > 1.15 ? 6 : h > 0.9 ? 5 : h > 0.66 ? 4 : h > 0.44 ? 3 : h > 0.24 ? 2 : 1;
+    if (edge) c = Math.min(c, h > 1.05 ? 3 : 1);
+    w3Set(b, px, py, PY_C[c]);
+    if (py > 0 && I[i - W] <= 0 && (px * 7 + py) % 3 === 0) tops.push([px - OX, py - OY]);
+  }
+  return { cv: w3Canvas(b), OX, OY, tops };
+}
+const PY_D = { N: PY.N, cache: PY.cache, gen: pyreGen };
+function drawPyre(p, x, y, layer) {
+  if (layer) return;
+  const sc = p.id === 'shop' ? 0.7 : 1, S = w3State(p, layer, 0.62), T = rtime + auraSeed(p);
+  w3Sides(PY_D, p, x, y, S, sc, (R, Lf, ax, ay, f, F) => {
+    const fl = F / 2, cy = Math.round(y);
+    // žár: velká záře za křídly, rozpálené jádro mezi lopatkami a odlesk na zemi
+    w3Add(); w3a(0.42 + 0.1 * Math.sin(T * 7.3) + 0.12 * fl); ctx.drawImage(GLOW_R, ax - 44 * sc, ay - 48 * sc, 88 * sc, 66 * sc);
+    w3a(0.5 + 0.1 * Math.sin(T * 11)); ctx.drawImage(GLOW_W, ax - 26 * sc, cy - 6, 52 * sc, 10);
+    w3Norm(); ctx.drawImage(R.cv, ax + 1 - R.OX, ay - R.OY); w3Mirror(Lf.cv, Lf.OX, Lf.OY, ax, ay);
+    w3Add(); w3a(0.75 + 0.15 * Math.sin(T * 9)); ctx.drawImage(GLOW_Y, ax - 9, ay - 10, 18, 18);
+    // jiskry: stoupají z horních jazyků, při chůzi víc a vlají dozadu
+    const n = (sc < 1 ? 10 : 16) + Math.round(8 * fl), drift = -clamp(S.lx, -1, 1) * 9;
+    for (let i = 0; i < n; i++) {
+      const v = T * 0.55 + i / n, u = v % 1, cyc = Math.floor(v), s = w3Hash(i, cyc, 3) < 0.5 ? -1 : 1, M = s > 0 ? R : Lf; if (!M.tops.length) continue;
+      const tp = M.tops[Math.floor(w3Hash(i, cyc, 5) * M.tops.length)], ex = ax + s * (1 + tp[0]) + drift * u + Math.sin(T * 4 + i * 1.7) * 1.6 * u, ey = ay + tp[1] - u * 20 * sc;
+      w3a((1 - u) * (u < 0.08 ? u / 0.08 : 1)); w3Px(ex, ey, 1, 1, u < 0.3 ? '#fff0a0' : u < 0.6 ? '#ffa030' : '#e04818');
+    }
+    // horký dým nad plameny (jen jemně)
+    w3Norm();
+    for (let i = 0; i < 4; i++) { const u = (T * 0.32 + i / 4) % 1, s = i % 2 ? 1 : -1, sx = ax + s * (14 + (i * 9) % 16) * sc + drift * u * 0.6, sy = ay - (34 + u * 14) * sc; w3a(0.16 * Math.sin(u * Math.PI)); const r = 1 + Math.round(u * 2); w3Px(sx - r, sy - r, r * 2 + 1, r * 2 + 1, '#3a2c2a'); }
+    w3Norm();
+  });
+}
+
+// ======================= 3) NIGHTVAULT WINGS (x_star) =======================
+// Pevné křídlo: pozlacené-stříbrné rameno, 6 špičatých letek; blána z noční oblohy (modrá -> indigo, mlhovina),
+// drobné hvězdy jsou „za oknem" (nepohybují se s máváním), souhvězdí s čarami je přišité ke křídlu. Kometa obíhá kolem.
+const NV = { N: 24, W: 58, H: 62, OX: 5, OY: 48, cache: {} };
+// letky: [místo na rameni, špička x, špička y, pološířka] – úhel a délka se dopočítají z kořene a špičky
+const NV_FE = [[1.0, 42, -35, 2.8], [0.93, 43, -25, 3.4], [0.84, 40, -14, 3.8], [0.71, 35, -4, 4.0], [0.55, 27, 3, 4.0], [0.38, 17, 7, 3.8], [0.22, 9, 8, 3.2]].map(([s0, tx, ty, hw]) => { const [ox, oy] = nvArm(s0), dx = tx - ox, dy = ty - oy; return [s0, Math.atan2(-dy, dx) * 180 / Math.PI, Math.hypot(dx, dy), hw]; });
+const NV_C = { ol: w3Col('#04050f'), rim0: w3Col('#f4f6ff'), rim1: w3Col('#b4c2f0'), rim2: w3Col('#6a78c0'), s0: w3Col('#0c0e34'), s1: w3Col('#141a52'), s2: w3Col('#1e276e'), s3: w3Col('#2a3590'),
+  hi: w3Col('#3a48aa'), neb: w3Col('#38287e'), neb2: w3Col('#1a3e78'), st0: w3Col('#5a6ab0'), st1: w3Col('#aab8ff'), st2: w3Col('#ffffff'), ln: w3Col('#9ab4ff'), nd: w3Col('#ffffff') };
+// souhvězdí v souřadnicích křídla (body + spojnice)
+const NV_CON = [{ p: [[23, -24], [28, -18], [35, -21], [38, -13], [31, -9]], e: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 1]] }, { p: [[11, -12], [16, -6], [11, -1], [21, 0]], e: [[0, 1], [1, 2], [1, 3]] }];
+// pole vzdálenosti k rameni v souřadnicích křídla (mřížka 0,5 px) – spočte se jednou, rameno je pevné
+const NV_AF = { x0: -14, y0: -58, W: 144, H: 172, f: null };
+function nvArmField() {
+  if (NV_AF.f) return NV_AF.f;
+  const AP = []; for (let i = 0; i <= 60; i++) AP.push(nvArm(i / 60));
+  const n = NV_AF.W * NV_AF.H, m = new Float32Array(n), sg = new Int8Array(n), si = new Float32Array(n);
+  for (let gy = 0; gy < NV_AF.H; gy++) for (let gx = 0; gx < NV_AF.W; gx++) {
+    const wu = NV_AF.x0 + gx / 2, wv = NV_AF.y0 + gy / 2, i = gy * NV_AF.W + gx; let best = 1e9, bj = 0;
+    for (let j = 0; j < AP.length; j++) { const dx = wu - AP[j][0], dy = wv - AP[j][1], d = dx * dx + dy * dy; if (d < best) { best = d; bj = j; } }
+    m[i] = Math.sqrt(best); sg[i] = wv < AP[bj][1] ? -1 : 1; si[i] = bj / 60;
+  }
+  return (NV_AF.f = { m, sg, si });
+}
+function nvArm(s) { const u = 1 - s, x = 2 * u * s * 7 + s * s * 33, y = u * u * -1 + 2 * u * s * -29 + s * s * -33; return [x, y]; }
+function starGen(f, L, F, sc) {
+  const W = Math.ceil(NV.W * sc), H = Math.ceil(NV.H * sc), OX = Math.round(NV.OX * sc), OY = Math.round(NV.OY * sc), ph = f / NV.N * TAU;
+  const rot = Math.sin(ph) * 0.11 - L / 2 * 0.08 - F * 0.012, cs = Math.cos(rot), sn = Math.sin(rot);
+  const AF = nvArmField();
+  const FE = NV_FE.map(([s0, deg, Ln, hw], k) => { const [ox, oy] = nvArm(s0), a = (deg + Math.sin(ph * 2 + k * 1.3) * 2.2 + Math.sin(ph) * 4 * (k / 5)) * Math.PI / 180; return { ox, oy, cs: Math.cos(a), sn: Math.sin(a), Ln, hw }; });
+  const ID = new Int8Array(W * H).fill(-1), AM = new Float32Array(W * H), WU = new Float32Array(W * H), WV = new Float32Array(W * H), TT = new Float32Array(W * H);
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const u = (px - OX + 0.5) / sc, v = (py - OY + 0.5) / sc, wu = u * cs - v * sn, wv = u * sn + v * cs, i = py * W + px;
+    WU[i] = wu; WV[i] = wv;
+    const gx = clamp(Math.round((wu - NV_AF.x0) * 2), 0, NV_AF.W - 1), gy = clamp(Math.round((wv - NV_AF.y0) * 2), 0, NV_AF.H - 1), gi = gy * NV_AF.W + gx, m = AF.m[gi], sg = AF.sg[gi], si = AF.si[gi];
+    AM[i] = m * sg;
+    if (Math.abs(m) < 1.4 && si > 0.03) { ID[i] = 9; continue; }                       // rameno
+    if (sg < 0 && si < 0.98) continue;                                                     // nad ramenem nic
+    let id = -1;
+    for (let k = 0; k < FE.length; k++) { const e = FE[k], dx = wu - e.ox, dy = wv - e.oy, al = dx * e.cs - dy * e.sn, pe = dx * e.sn + dy * e.cs; if (al < -2 || al > e.Ln) continue; const t = al / e.Ln, hw = t < 0.5 ? e.hw : e.hw * (1 - Math.pow((t - 0.5) / 0.5, 1.3)); if (Math.abs(pe) <= hw) { id = k; TT[i] = t; break; } }
+    if (id < 0 && sg > 0 && m < 8.5 - si * 3.5 && si > 0.04) id = 8;                     // blána u ramene
+    ID[i] = id;
+  }
+  const b = w3Img(W, H), at = (x, y) => (x < 0 || y < 0 || x >= W || y >= H) ? -1 : ID[y * W + x], nodes = [];
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const i = py * W + px, id = ID[i];
+    if (id < 0) { if (at(px - 1, py) >= 0 || at(px + 1, py) >= 0 || at(px, py - 1) >= 0 || at(px, py + 1) >= 0) w3Set(b, px, py, NV_C.ol); continue; }
+    if (id === 9) { const am = AM[i]; w3Set(b, px, py, am < -0.4 ? NV_C.rim0 : am < 0.5 ? NV_C.rim1 : NV_C.rim2); continue; }
+    const up = at(px, py - 1), lf = at(px - 1, py), dn = at(px, py + 1), rt = at(px + 1, py);
+    // hranice mezi letkami: tmavá linka vpravo/dole, světlý okraj vlevo/nahoře
+    if ((dn >= 0 && dn !== id && dn !== 9) || (rt >= 0 && rt !== id && rt !== 9)) { w3Set(b, px, py, NV_C.ol); continue; }
+    const wu = WU[i], wv = WV[i], r = Math.hypot(wu, wv);
+    const am = AM[i], dep = am + (id < 8 ? TT[i] * 8 : 0); let c = dep < 4 ? NV_C.s3 : dep < 9 ? NV_C.s2 : dep < 15 ? NV_C.s1 : NV_C.s0;
+    const nb = w3Noise(wu * 0.12 + 2, wv * 0.16 + 5, 64, 31), nb2 = w3Noise(wu * 0.2 + 9, wv * 0.2 + 1, 64, 32);
+    if (nb > 0.68 && dep > 6) c = NV_C.neb; else if (nb2 > 0.76 && dep > 6) c = NV_C.neb2;
+    if (up !== id && up !== 9 && up >= -1 && id < 8) c = NV_C.hi;
+    if (id < 8 && TT[i] > 0.9) c = NV_C.rim2;
+    // drobné hvězdy „za oknem" – pevné vůči rameni hráče (u, v), ne vůči křídlu
+    const su = Math.round((px - OX) / sc), sv = Math.round((py - OY) / sc), hs = w3Hash(su, sv, 77);
+    if (hs > 0.955) { const tw = w3Hash(su, sv, 78 + Math.floor(f / 3)); c = hs > 0.985 ? (tw > 0.5 ? NV_C.st2 : NV_C.st1) : tw > 0.75 ? NV_C.st1 : NV_C.st0; }
+    w3Set(b, px, py, c);
+  }
+  // souhvězdí (přišité ke křídlu): spojnice a jasné uzly
+  const toPx = (wu, wv) => { const u = wu * cs + wv * sn, v = -wu * sn + wv * cs; return [Math.round(u * sc + OX - 0.5), Math.round(v * sc + OY - 0.5)]; };
+  for (let ci = 0; ci < NV_CON.length; ci++) {
+    const C = NV_CON[ci], P = C.p.map(([a, bb]) => toPx(a, bb));
+    for (const [a0, a1] of C.e) { const [x0, y0] = P[a0], [x1, y1] = P[a1], n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)); for (let j = 1; j < n; j++) { const X = Math.round(x0 + (x1 - x0) * j / n), Y = Math.round(y0 + (y1 - y0) * j / n), id = at(X, Y); if (id >= 0 && id !== 9) w3Set(b, X, Y, NV_C.ln); } }
+    P.forEach(([X, Y], j) => { const id = at(X, Y); if (id < 0 || id === 9) return; const big = j === 0 || (ci === 0 && j === 3), tw = 0.5 + 0.5 * Math.sin(ph * 2 + j * 1.9 + ci); w3Set(b, X, Y, NV_C.nd); if (big || tw > 0.8) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const id2 = at(X + dx, Y + dy); if (id2 >= 0 && id2 !== 9) w3Set(b, X + dx, Y + dy, NV_C.st1); } nodes.push([X - OX, Y - OY, big]); });
+  }
+  const tips = FE.map(e => { const tx = e.ox + e.cs * e.Ln, ty = e.oy - e.sn * e.Ln, u = tx * cs + ty * sn, v = -tx * sn + ty * cs; return [u * sc, v * sc]; });
+  return { cv: w3Canvas(b), OX, OY, tips, nodes };
+}
+const NV_D = { N: NV.N, cache: NV.cache, gen: starGen };
+(window.requestIdleCallback || (f => setTimeout(f, 2500)))(() => { try { nvArmField(); } catch (e) {} }); // pole ramene předpočítat v klidu
+function nvComet(ax, ay, T, sc, front) {
+  const P = 3.8, rx = 44 * sc, ry = 9 * sc, tl = -0.16, cx = ax, cy = ay - 12 * sc, a0 = T / P * TAU;
+  const pos = a => { const ex = Math.cos(a) * rx, ey = Math.sin(a) * ry; return [cx + ex * Math.cos(tl) - ey * Math.sin(tl), cy + ex * Math.sin(tl) + ey * Math.cos(tl), Math.sin(a) > 0]; };
+  w3Add(); const cols = ['#ffffff', '#d8ecff', '#a8c8ff', '#7a96ff', '#6a70f0', '#6a4ad8', '#5a34b8'];
+  for (let j = 14; j >= 0; j--) { const [X, Y, fr] = pos(a0 - j * 0.04); if (fr !== front) continue; const k = Math.min(cols.length - 1, Math.floor(j / 2)); w3a(j === 0 ? 1 : 0.85 * (1 - j / 15)); w3Px(X, Y, 1, 1, cols[k]); }
+  const [X, Y, fr] = pos(a0); if (fr === front) { w3a(0.75); ctx.drawImage(GLOW_B, Math.round(X) - 5, Math.round(Y) - 5, 11, 11); w3a(1); w3Px(X, Y, 1, 1, '#ffffff'); w3Px(X + 1, Y, 1, 1, '#ffffff'); w3Px(X, Y - 1, 1, 1, '#e8f4ff'); }
+  w3Norm();
+}
+function drawStar(p, x, y, layer) {
+  const sc = p.id === 'shop' ? 0.7 : 1, S = w3State(p, layer, 0.3), T = rtime + auraSeed(p);
+  w3Sides(NV_D, p, x, y, S, sc, (R, Lf, ax, ay, f) => {
+    if (layer) { nvComet(ax, ay, T, sc, true); return; }
+    w3Add(); w3a(0.28 + 0.06 * Math.sin(T * 1.3)); ctx.drawImage(GLOW_P, ax - 36 * sc, ay - 38 * sc, 72 * sc, 52 * sc); w3a(0.2); ctx.drawImage(GLOW_B, ax - 22 * sc, ay - 30 * sc, 44 * sc, 36 * sc);
+    nvComet(ax, ay, T, sc, false);
+    w3Norm(); ctx.drawImage(R.cv, ax + 1 - R.OX, ay - R.OY); w3Mirror(Lf.cv, Lf.OX, Lf.OY, ax, ay);
+    w3Add();
+    // třpyt na hvězdách souhvězdí (plynule, mimo cache)
+    for (const [M, s] of [[R, 1], [Lf, -1]]) M.nodes.forEach(([nx, ny, big], j) => { const tw = Math.max(0, Math.sin(T * 2.3 + j * 2.1 + s)); if (tw < 0.55 && !big) return; const X = ax + s * (1 + nx), Y = ay + ny; w3a(0.5 * tw + (big ? 0.25 : 0)); ctx.drawImage(GLOW_B, Math.round(X) - 3, Math.round(Y) - 3, 7, 7); if (big && tw > 0.7) { w3a(0.7 * tw); w3Px(X, Y - 2, 1, 1, '#ffffff'); w3Px(X, Y + 2, 1, 1, '#ffffff'); w3Px(X - 2, Y, 1, 1, '#ffffff'); w3Px(X + 2, Y, 1, 1, '#ffffff'); } });
+    // padající hvězdný prach ze špiček letek
+    const n = sc < 1 ? 6 : 10;
+    for (let i = 0; i < n; i++) { const v = T * 0.42 + i / n, u = v % 1, cyc = Math.floor(v), s = w3Hash(i, cyc, 41) < 0.5 ? -1 : 1, M = s > 0 ? R : Lf, tp = M.tips[Math.floor(w3Hash(i, cyc, 43) * M.tips.length)]; const X = ax + s * (1 + tp[0] + u * 2), Y = ay + tp[1] + u * u * 14 * sc; w3a((1 - u) * 0.95); w3Px(X, Y, 1, 1, u < 0.35 ? '#ffffff' : i % 2 ? '#9ab4ff' : '#c8a8ff'); if (u < 0.3) { w3a(0.35 * (1 - u)); w3Px(X, Y - 1, 1, 1, '#6a7cff'); } }
+    w3Norm();
+  });
+}
+
+// ======================= obal drawCosmetics + registrace do obchodu =======================
+const W3_DRAW = { x_lumen: drawLumen, x_pyre: drawPyre, x_star: drawStar };
+function w3Worn(p) {
+  if (p.cos) { const C = cosOf(p); if (C.wings && W3_DRAW[C.wings]) return C.wings; }
+  if (p.cosX) for (const k of String(p.cosX).split('.')) if (W3_DRAW[k]) return k;
+  return '';
+}
+{
+  const _d3 = drawCosmetics;
+  drawCosmetics = function (p, x, y, layer) {
+    _d3(p, x, y, layer);
+    if (!p || p.state === 'dead' || (!p.cos && !p.cosX)) return;
+    const id = w3Worn(p); if (!id) return;
+    if (p.form || p.wolf || (p.state === 'roll' && !(p.mountT > 0))) return;
+    const sa = ctx.globalAlpha;
+    W3A = !layer && p.cls === 'rogue' && p.stealthT > 0 ? sa * (isMe(p) ? 0.42 : 0.28) : sa;
+    try { W3_DRAW[id](p, x, y, layer); } catch (e) { if (W3_ERR.length < 20) W3_ERR.push(String(e && e.stack || e)); }
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = sa; W3A = 1;
+  };
+}
+for (const c of W3_ITEMS) { c.price = 200; c.prem = true; if (!COS_BY[c.id]) COSM.push(c); COS_BY[c.id] = c; }
 /*FROST_END*/
 {
   const paintClone=drawClone,paintScope=drawDeadeyeScope;
