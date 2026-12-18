@@ -2380,7 +2380,7 @@ function storyNext(S, L) { S.done = S.done || {}; const k = L.findIndex(Q => !S.
 function storyChain() { storyState(); storyMigrate(save.story, STORY); if (save.storyH) storyMigrate(save.storyH, STORY_H); const H = !!save.storyDone && (save.story.i || 0) >= STORY.length; if (H) { save.storyH = save.storyH || { i: 0, st: 'new', v: 2, done: {} }; storyMigrate(save.storyH, STORY_H); } return { H, L: H ? STORY_H : STORY, S: H ? save.storyH : save.story, rw: H ? storyRewardH : storyReward, done: H ? save.storyH.i >= STORY_H.length : false }; }
 const SOUL_NAME = { titan:'Dreadstrider', ogre: 'Ogre', spider: 'Spider', frog: 'Frog', turtle: 'Tortoise', hound: 'Hellhound', wyrm: 'Wyrm', ape: 'Ape', garg: 'Gargoyle', were: 'Werewolf', witch: 'Witch', vamp: 'Vampire', golem: 'Golem', dragon: 'Dragon', bee: 'Hive Queen', pirate: 'Pirate', rime: 'Ice Queen' };
 const SOUL_KEYS = [...new Set(Object.values(SOUL_OF))].map(k => 'soul_' + k);
-const SAVE_MATS = ['gRuby','gEmerald','gSapphire','gOnyx','tFang','tPlate','tGland','oreCopper', 'oreIron', 'oreGold', 'oreDiamond', 'fang', 'finger', 'hide', 'mandible', 'chitin', 'silk', 'tcore', 'tscale', 'tshard', 'wfang', 'wscale', 'wgland', 'hhorn', 'hpelt', 'hember', 'ftongue', 'fskin', 'fgland', 'afang', 'afur', 'aknuck', 'lfang', 'lclaw', 'lpelt', 'vfang', 'vwing', 'vblood', 'gshard', 'gwing', 'gcore', 'stear', 'swrap', 'ssoul', 'dhorn', 'dscale', 'dwing', 'dheart', 'mrock', 'mshard', 'mcore', 'meat', 'qwing', 'qcomb', 'qjelly', 'kcoin', 'kcloth', 'kcompass', 'gplank', 'glantern', 'rshard', 'rsilk', 'rheart', 'gem_swamp', 'gem_cave', 'gem_desert', 'gem_jungle', 'gem_transyl', 'gem_volcano', 'gem_frost', 'zflesh', 'zbone', 'zvial', 'soul_zombie'];
+const SAVE_MATS = ['gRuby','gEmerald','gSapphire','gOnyx','gTopaz','tFang','tPlate','tGland','oreCopper', 'oreIron', 'oreGold', 'oreDiamond', 'fang', 'finger', 'hide', 'mandible', 'chitin', 'silk', 'tcore', 'tscale', 'tshard', 'wfang', 'wscale', 'wgland', 'hhorn', 'hpelt', 'hember', 'ftongue', 'fskin', 'fgland', 'afang', 'afur', 'aknuck', 'lfang', 'lclaw', 'lpelt', 'vfang', 'vwing', 'vblood', 'gshard', 'gwing', 'gcore', 'stear', 'swrap', 'ssoul', 'dhorn', 'dscale', 'dwing', 'dheart', 'mrock', 'mshard', 'mcore', 'meat', 'qwing', 'qcomb', 'qjelly', 'kcoin', 'kcloth', 'kcompass', 'gplank', 'glantern', 'rshard', 'rsilk', 'rheart', 'gem_swamp', 'gem_cave', 'gem_desert', 'gem_jungle', 'gem_transyl', 'gem_volcano', 'gem_frost', 'zflesh', 'zbone', 'zvial', 'soul_zombie'];
 SAVE_MATS.push(...SOUL_KEYS);
 const POTION_MAX = 5;
 const blankSave = () => ({ huntTrip: 0, huntNet: 0, huntRope: 0, cls: 'hunter', map: 'swamp', huntVisits: {}, classes: { pyro:{level:1,xp:0,talents:{},equip:{}}, soldier: {level:1,xp:0,talents:{},equip:{}}, hunter: { level: 1, xp: 0, talents: {}, equip: {} }, barbar: { level: 1, xp: 0, talents: {}, equip: {} }, shaman: { level: 1, xp: 0, talents: {}, equip: {} }, warlock: { level: 1, xp: 0, talents: {}, equip: {} }, rogue: { level: 1, xp: 0, talents: {}, equip: {} }, alchemist: { level: 1, xp: 0, talents: {}, equip: {} }, elementalist: { level: 1, xp: 0, talents: {}, equip: {} }, paladin: { level: 1, xp: 0, talents: {}, equip: {} }, fighter: { level: 1, xp: 0, talents: {}, equip: {} }, bard: { level: 1, xp: 0, talents: {}, equip: {} }, hexer: { level: 1, xp: 0, talents: {}, equip: {} }, druid: { level: 1, xp: 0, talents: {}, equip: {} }, whunter: { level: 1, xp: 0, talents: {}, equip: {} }, dknight: { level: 1, xp: 0, talents: {}, equip: {} }, tinker: { level: 1, xp: 0, talents: {}, equip: {} }, wizard: { level: 1, xp: 0, talents: {}, equip: {} }, trickster: { level: 1, xp: 0, talents: {}, equip: {} }, samurai: { level: 1, xp: 0, talents: {}, equip: {} }, necro: { level: 1, xp: 0, talents: {}, equip: {} } }, kills: 0, best: 0, bestBy: {}, killsBy: {}, mats: Object.fromEntries(SAVE_MATS.map(k => [k, 0])), owned: {}, potions: 3, bestiary: {}, settings: {} });
@@ -3643,8 +3643,8 @@ function pyStats(base,t,lv,level){
  const haste=1-.06*t('pyQuick'),area=1+.1*t('pyWide'),heat=lv*(1+.09*t('pyYield'));
  return {...base,maxHp:Math.round(105+4.5*(level-1)),moveSpeed:90,reach:22,
   pyBolt:53*lv*PY_DMG,pyBoltCast:.62*haste,pyBlast:170*heat*PY_DMG,pyBlastCast:1.6*haste,pyBlastR:30*area,pyBlastCd:2,
-  pyNova:154*heat*PY_DMG,pyNovaR:56*area,pyNovaCd:9-t('pyFault'),pyDot:31*lv*(1+.24*t('pyHeat'))*PY_DMG,pyDur:7+t('pyLong'),pyDotCd:11,
-  pyPulse:20*lv*PY_DMG,pyFormCd:32,pyChance:.22+.05*t('pyLucky'),pyReset:.15*t('pyReset'),pyBank:t('pyBank'),
+  pyNova:154*heat*PY_DMG,pyNovaR:56*area,pyNovaCd:10-t('pyFault'),pyDot:31*lv*(1+.24*t('pyHeat'))*PY_DMG,pyDur:7+t('pyLong'),pyDotCd:12,
+  pyPulse:20*lv*PY_DMG,pyFormCd:42,pyChance:.22+.05*t('pyLucky'),pyReset:.15*t('pyReset'),pyBank:t('pyBank'),
   pyCore:t('pyCore'),pyShrap:t('pyShrap'),pyEcho:t('pyEcho'),pyRush:t('pyRush'),pyChain:t('pyChain'),
   pyFocus:.05*t('pyFocus'),pyHunt:t('pyHunt'),pyFinish:t('pyFinish'),pyInferno:t('pyInferno')};
 }
@@ -21673,7 +21673,7 @@ function onWin(list, main) {
   if (main) { for (const l of world.loot.filter(l => !l.personal)) collectLoot(l, true); world.loot = world.loot.filter(l => l.personal); }
   const dmg = {}; for (const b of list) for (const id in (b.dmgBy || {})) dmg[id] = (dmg[id] || 0) + b.dmgBy[id];
   const party = world.players.map(p => ({ id: p.id, name: p.id === MY_ID && Net.role === 'solo' ? 'You' : (p.name || (p.id === MY_ID ? Net.myName() : 'Player')), cls: p.cls, dmg: Math.round(dmg[p.id] || 0) }));
-  const data = { captured: list.filter(b => b.captured).map(b => b.kind), map: MAP.id, main: !!main, name: list.length > 1 && list.every(isSpider) ? 'Spider Queen and King' : list.some(b => b.kind === 'kajmet') ? 'Captain Kajmet and the Widow\'s Wake' : list[0].name, ft, broken: world.stats.broken.length, total: list.reduce((n, b) => n + b.partKeys.length, 0), dodges: world.stats.dodges, hits: world.stats.hits, loot: main ? world.fightLoot : {}, xp: Object.fromEntries(world.players.map(p => [p.id, p.fightXp || 0])), kinds: list.map(b => b.kind), arena: MAP.arena ? 1 : 0, heroic: list.some(b => b.heroic) ? 1 : 0, hk: list.filter(b => b.heroic).length, hg: list.reduce((n, b) => n + (b.heroic ? (isGarg(b) || isSpider(b) ? 3 : 5) : 0), 0), party };
+  const data = { captured: list.filter(b => b.captured).map(b => b.kind), map: MAP.id, main: !!main, name: list.length > 1 && list.every(isSpider) ? 'Spider Queen and King' : list.some(b => b.kind === 'kajmet') ? 'Captain Kajmet and the Widow\'s Wake' : list[0].name, ft, broken: world.stats.broken.length, total: list.reduce((n, b) => n + b.partKeys.length, 0), dodges: world.stats.dodges, hits: world.stats.hits, loot: main ? world.fightLoot : {}, xp: Object.fromEntries(world.players.map(p => [p.id, p.fightXp || 0])), kinds: list.map(b => b.kind), arena: MAP.arena ? 1 : 0, heroic: list.some(b => b.heroic) ? 1 : 0, hk: list.filter(b => b.heroic).length, hg: list.reduce((n, b) => n + (b.heroic ? (isGarg(b) || isSpider(b) ? (b.myth ? 12 : 3) : (b.myth ? 20 : 5)) : 0), 0), party };
   netEvent('win', data);
   showWin(data);
 }
@@ -22519,7 +22519,7 @@ function canLeadMob(e){
   return !e.zl&&!e.zJ&&!(e.zRise>0)&&!(e.huntNetT>0)&&!e.huntBound&&!e.gone&&
     (e.state==='chase'||e.state==='wander')&&!(Math.abs(e.kx||0)+Math.abs(e.ky||0)>1);
 }
-const NET_V = 105;
+const NET_V = 106;
 const INPUT_SEQ_INDEX = 18; // hold2 remains at index 17.
 const HORDE_SNAP_TAG = -1;
 const NET_COSM = new Set(['impact', 'hitspark', 'hitline', 'phit', 'launch', 'nsoul', 'samcut', 'cast']);
@@ -27602,7 +27602,7 @@ const wearsCrown = p => !!(p && (p._crown || (p.equip && p.equip.head === 'conqu
 // --- drop: jen heroic, jen na mapě (ne v Koloseu), 1 % z každého bosse ---
 function gemRoll(o) {
   const k = GEM_OF[MAP.id]; if (!k || !o.heroic) return;
-  if (Math.random() >= GEM_CHANCE) return;
+  if (Math.random() >= GEM_CHANCE * (o.myth ? 10 : 1)) return; // v24: Mythical ×10
   dropLoot(k, o.x + rr(-10, 10), o.y + 6, o);
 }
 {
@@ -27808,10 +27808,10 @@ const PF_SKIP = new Set(['gship', 'queen']);
 // ==== 90_horde.js ====
 // ---------- v99: THE GRAVE HORDE – event v lese: horda zombíků z nory (Grave Burrow) ----------
 // Nora je „boss“ (kvůli eventům, příběhu, heroic, rekapitulaci a bestiáři), ale nedá se zasáhnout (invis) – její život = kolik zombíků ještě zbývá zabít.
-MOB_DEF.zwalk = { name: 'Shambler', hp: 260, r: 6, h: 11, speed: 22, chase: 46, dmg: 8, reach: 11, wind: 0.5, rec: 0.5, cd: 1.3, buff: null, xp: 3, physRes: 1, magRes: 1, blood: ['#5a7a3a', '#3a2a20', '#8aa060'] };
-MOB_DEF.zrun = { name: 'Runner', hp: 170, r: 5, h: 11, speed: 40, chase: 92, dmg: 6, reach: 10, wind: 0.28, rec: 0.35, cd: 0.9, buff: null, xp: 3, physRes: 1, magRes: 1, blood: ['#7a3a2a', '#3a2a20', '#a06050'] };
-MOB_DEF.zcrawl = { name: 'Crawler', hp: 200, r: 6, h: 4, speed: 18, chase: 34, dmg: 5, reach: 10, wind: 0.4, rec: 0.5, cd: 1.2, buff: null, xp: 3, physRes: 1, magRes: 1, blood: ['#5a7a3a', '#3a2a20', '#8aa060'] };
-MOB_DEF.zdoc = { name: 'Plague Doctor', hp: 340, r: 6, h: 12, speed: 24, chase: 40, dmg: 4, reach: 11, wind: 0.5, rec: 0.6, cd: 1.6, buff: null, xp: 5, physRes: 1, magRes: 1, blood: ['#3a6a3a', '#2a2a34', '#7ad04a'] };
+MOB_DEF.zwalk = { name: 'Shambler', hp: 260, r: 6, h: 11, speed: 22, chase: 46, dmg: 8, reach: 11, wind: 0.5, rec: 0.5, cd: 1.3, buff: null, xp: 1.5, physRes: 1, magRes: 1, blood: ['#5a7a3a', '#3a2a20', '#8aa060'] };
+MOB_DEF.zrun = { name: 'Runner', hp: 170, r: 5, h: 11, speed: 40, chase: 92, dmg: 6, reach: 10, wind: 0.28, rec: 0.35, cd: 0.9, buff: null, xp: 1.5, physRes: 1, magRes: 1, blood: ['#7a3a2a', '#3a2a20', '#a06050'] };
+MOB_DEF.zcrawl = { name: 'Crawler', hp: 200, r: 6, h: 4, speed: 18, chase: 34, dmg: 5, reach: 10, wind: 0.4, rec: 0.5, cd: 1.2, buff: null, xp: 1.5, physRes: 1, magRes: 1, blood: ['#5a7a3a', '#3a2a20', '#8aa060'] };
+MOB_DEF.zdoc = { name: 'Plague Doctor', hp: 340, r: 6, h: 12, speed: 24, chase: 40, dmg: 4, reach: 11, wind: 0.5, rec: 0.6, cd: 1.6, buff: null, xp: 2.5, physRes: 1, magRes: 1, blood: ['#3a6a3a', '#2a2a34', '#7ad04a'] };
 const Z_KINDS = new Set(['zwalk', 'zrun', 'zcrawl', 'zdoc']);
 // v100: všem zombíkům +25 % rychlost, damage a HP, 10 % odolnost proti fyzickému i magickému poškození
 for (const k of Z_KINDS) { const D = MOB_DEF[k]; D.speed = Math.round(D.speed * 1.25); D.chase = Math.round(D.chase * 1.25); D.dmg = Math.round(D.dmg * 1.25 * 10) / 10; D.hp = Math.round(D.hp * 1.25); D.physRes = 0.9; D.magRes = 0.9; }
@@ -28332,6 +28332,9 @@ function zLeapSpot(e, p) {
   };
 }
 
+
+// v24: zombíci dávají o 50 % méně XP (1,5 / doktor 2,5); necelé XP se náhodně zaokrouhlí, aby průměr seděl
+{ const _gx = gainXp; gainXp = function (p, n, x, y) { if (n > 0 && n % 1) n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); return _gx.call(this, p, n, x, y); }; }
 // ==== 91_champ2.js ====
 // ---------- v103: nová champion kouzla – Tinker (rakety na věži), Witch Hunter (Pyre Trap), Trickster (Mirror Blades + Returning Fang) ----------
 Object.assign(CHAMP, {
@@ -31668,6 +31671,7 @@ const JEWELS = [
   { k: 'gEmerald', c: 'e', name: 'Emerald', stat: 'aspd', txt: '+1% attack speed', col: '#2fae5a', hue: 0 },
   { k: 'gSapphire', c: 's', name: 'Sapphire', stat: 'cdr', txt: '+1% cooldown reduction', col: '#3a6ae0', hue: 70 },
   { k: 'gOnyx', c: 'o', name: 'Onyx', stat: 'crit', txt: '+1% critical strike chance', col: '#4a4a5a', hue: -1 },
+  { k: 'gTopaz', c: 't', name: 'Topaz', stat: 'dr', txt: '+1% damage reduction', col: '#c8820a', hue: 230 },
 ];
 const JEWEL_BY = Object.fromEntries(JEWELS.map(j => [j.k, j])), JEWEL_C = Object.fromEntries(JEWELS.map(j => [j.c, j.k]));
 const JEWEL_VAL = 0.01;
@@ -31680,11 +31684,13 @@ const JEWEL_PAL = {
   gEmerald: { o: '#06180e', d: '#0a5a2a', m: '#1fa04a', l: '#6ee88a', h: '#d0ffd8', w: '#ffffff' },
   gSapphire: { o: '#060c22', d: '#0e2a7a', m: '#2a5ad8', l: '#6aa8ff', h: '#d0e8ff', w: '#ffffff' },
   gOnyx: { o: '#000000', d: '#0e0e14', m: '#24242e', l: '#4a4a5a', h: '#9a9aac', w: '#ffffff' },
+  gTopaz: { o: '#1a0e02', d: '#7a4206', m: '#d88a10', l: '#ffc84a', h: '#fff0b0', w: '#ffffff' },
 };
 const JEWEL_SHAPE = {
   gRuby: ['....oooooo....', '..oohhllmmoo..', '.ohwhllllmmdo.', '.ohhllmmmlmdo.', 'ohlllmhhmmlddo', 'ohllmhllmmlddo', 'olllmllmmmlddo', 'ollmmmmmmmlddo', 'odlmmmmmmmlddo', 'oddlllllllddo.', '.odddmmmmdddo.', '.oodddddddoo..', '...oooooooo...'],
   gEmerald: ['...oooooooo...', '..ohhllllmmo..', '.ohwhhllllmmo.', 'ohhoooooooomdo', 'ohlollllllmodo', 'ohlolmmmmlmodo', 'ohlolmhmmlmodo', 'ollolmmmmlmodo', 'ollolmmmmmmodo', 'ollomoooooooddo'.slice(0, 14), 'olmmmmmmmmdddo', '.odmmmmmmmddo.', '..odddddddddo.', '...ooooooooo..'],
   gSapphire: ['......oo......', '.....ohlo.....', '....ohwlmo....', '...ohhllmmo...', '..ohhlllmmdo..', '..ohllmlmmdo..', '.ohllmmlmmddo.', '.olllmmlmmddo.', 'ollmmmmlmmmddo', 'olmmmmmlmmmddo', 'odmmmmlmmmdddo', '.odmmmlmmmddo.', '..odddddddoo..', '...oooooooo...'],
+  gTopaz: ['......oo......', '.....ohho.....', '....ohwhlo....', '...ohhllmmo...', '..ohhllmmmdo..', '..ohllmhmmdo..', '.ohllmmmmmddo.', '.olllmmmmmddo.', 'ollmmmmmmmmddo', 'oddddddddddddo', '.oooooooooooo.'],
   gOnyx: ['....oooooo....', '..oollmmmmoo..', '.olhwhllmmmdo.', '.ohhlllmmmmdo.', 'ollllmmmmmmddo', 'olllmmmmmmmddo', 'olmmmmmmmmmddo', 'ommmmmmmmmdddo', 'ommmmmmmmddddo', '.odmmmmmddddo.', '.oodddddddddo.', '..oodddddoo...', '....oooooo....'],
 };
 function jewelCanvas(k) {
@@ -31744,6 +31750,7 @@ function gemFxReady() {
 .gm-tab em{font-style:normal;font-size:11px;opacity:.8}
 .gm-lore{margin:0 0 12px;font-size:14px;line-height:1.35;color:#5a4028}
 .gm-ores{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.gm-gems .gm-gem:last-child:nth-child(odd){grid-column:1/-1}
 .gm-ore{display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 8px;background:rgba(138,106,68,.14);border:2px solid rgba(138,106,68,.45);text-align:center}
 .gm-ore.has{border-color:#c8901a}.gm-ore canvas{width:56px;height:56px;image-rendering:pixelated}
 .gm-ore b{font:700 14px/1.1 var(--px)}.gm-ore small{font-size:12px;color:#6a5034}
@@ -31825,7 +31832,7 @@ function prospectHtml() {
   }).join('');
   const R = GM.res;
   const res = R ? `<canvas id="gm-fx" width="160" height="120"></canvas><p>${R.used}× ${MAT_NAMES[R.ore]} cracked open</p><p><b>${R.found.length ? JEWELS.filter(J => R.found.includes(J.k)).map(J => `<span style="color:${J.col}">${R.found.filter(k => k === J.k).length}× ${J.name}</span>`).join(', ') : 'Just rubble this time.'}</b></p>` : `<canvas id="gm-fx" width="160" height="120"></canvas><p>Pick an ore – Grimm splits it and sifts for gems.</p>`;
-  return `<p class="gm-lore">Hand over ore and Grimm cracks it open. Each piece may hide a <b>Ruby, Emerald, Sapphire or Onyx</b> – rarer ore hides them more often. The ore is used up either way.</p>
+  return `<p class="gm-lore">Hand over ore and Grimm cracks it open. Each piece may hide a <b>Ruby, Emerald, Sapphire, Onyx or Topaz</b> – rarer ore hides them more often. The ore is used up either way.</p>
     <div class="gm-ores">${cards}</div>
     <div class="gm-row2"><div class="gm-pouch"><h4>Gem pouch</h4><div class="gm-gems">${gemPouchHtml()}</div></div><div class="gm-res"><h4>Last result</h4>${res}</div></div>`;
 }
@@ -31948,7 +31955,7 @@ function openHuntBrief(id) {
     <h4>Difficulty</h4><div class="hb-diff">
       <button type="button" data-hb="normal" class="${!h ? 'on' : ''}" ${cl ? 'disabled' : ''}>Normal<small>The standard hunt.</small></button>
       <button type="button" data-hb="heroic" class="her ${h && !(typeof mythicOn === 'function' && mythicOn()) ? 'on' : ''}" ${cl || !save.storyDone ? 'disabled' : ''}>${save.storyDone ? '' : '🔒 '}Heroic<small>${save.storyDone ? '3× boss health & damage, 2× XP, Heroic souls.' : 'Finish the mayor\'s story to unlock.'}</small></button>
-      <button type="button" data-hb="mythic" class="myth ${typeof mythicOn === 'function' && mythicOn() ? 'on' : ''}" ${cl || !save.storyDone ? 'disabled' : ''}>${save.storyDone ? '' : '🔒 '}Mythical<small>${save.storyDone ? 'Bosses: 2× Heroic health, 1.5× damage, 25% faster. 5× XP.' : 'Finish the mayor\'s story to unlock.'}</small></button></div>
+      <button type="button" data-hb="mythic" class="myth ${typeof mythicOn === 'function' && mythicOn() ? 'on' : ''}" ${cl || !mythicUnlocked() ? 'disabled' : ''}>${mythicUnlocked() ? '' : '🔒 '}Mythical<small>${mythicUnlocked() ? 'Bosses: 2× Heroic health, 1.5× damage, 25% faster. 5× XP, 20 gold per kill.' : 'Finish every Heroic quest to unlock.'}</small></button></div>
     ${ores ? `<h4>Ore in this area</h4><div class="hb-ore">${ores}</div><p class="hb-best" style="margin:6px 0 0">Bring ore to Grimm the blacksmith – Prospecting can turn it into gems.</p>` : ''}
     <div class="hb-btns"><button class="btn ghost" type="button" data-hb="back">Back</button><span class="hb-best">${best}</span><button class="btn" type="button" data-hb="go" ${cl ? 'disabled' : ''}>${cl ? 'The host picks' : 'Start the hunt'}</button></div></div>`;
   document.body.appendChild(HB);
@@ -31978,7 +31985,9 @@ function openHuntBrief(id) {
 // Bosses: 2× Heroic health (parts too), 1.5× Heroic damage, 25% faster (movement, attacks, cooldowns). 5× XP (bosses and monsters on the hunt).
 // The Grave Horde: zombies get the same health/damage/speed multipliers. Host-only; clients learn it from the synced `myth` flag.
 const MYTH = { hp: 2, dmg: 1.5, speed: 1.25, xp: 5 };
-const mythicOn = () => !!(save.storyDone && save.difficulty === 'mythic');
+// Unlock: every Heroic quest done (save.storyHDone – it resets when new Heroic chapters are added, so Mythical locks again until they are done)
+const mythicUnlocked = () => !!(save.storyDone && save.storyHDone);
+const mythicOn = () => mythicUnlocked() && save.difficulty === 'mythic';
 const mythicHunt = () => !MAP.town && (Net.role === 'client' ? world.enemies.some(e => e.boss && e.myth) : mythicOn());
 E_KEYS.push('myth');
 {
@@ -32013,7 +32022,7 @@ E_KEYS.push('myth');
 }
 function mythicPick() {
   if (Net.role === 'client') return;
-  if (!save.storyDone) { showToast('Mythical unlocks once you finish the mayor\'s story on Normal.', 'hot'); try { Sfx.necNo(); } catch (e) {} return; }
+  if (!mythicUnlocked()) { showToast('Mythical unlocks once you finish every Heroic quest.', 'hot'); try { Sfx.necNo(); } catch (e) {} return; }
   save.difficulty = 'mythic'; try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {}
   try { Sfx.tone(196, 392, 0.3, 'sawtooth', 0.04); Sfx.tone(523, 784, 0.4, 'triangle', 0.04, 0.12); } catch (e) {}
   diffUI();
@@ -32022,7 +32031,7 @@ function mythicPick() {
   const _du = diffUI;
   diffUI = function () {
     _du(); const m = mythicOn(), b = document.getElementById('diff-mythic'), hb = document.getElementById('diff-heroic');
-    if (b) { b.setAttribute('aria-pressed', String(m)); b.classList.toggle('locked', !save.storyDone); b.innerHTML = 'Mythical' + (save.storyDone ? '' : '<small>locked</small>'); b.title = save.storyDone ? 'Mythical: bosses have 2× Heroic health, 1.5× damage and are 25% faster. 5× experience.' : 'Finish the mayor\'s story on Normal to unlock'; }
+    if (b) { b.setAttribute('aria-pressed', String(m)); b.classList.toggle('locked', !mythicUnlocked()); b.innerHTML = 'Mythical' + (mythicUnlocked() ? '' : '<small>locked</small>'); b.title = mythicUnlocked() ? 'Mythical: bosses have 2× Heroic health, 1.5× damage and are 25% faster. 5× experience, 20 gold per kill, 10× Crown gem chance.' : 'Finish every Heroic quest to unlock'; }
     if (m && hb) hb.setAttribute('aria-pressed', 'false');
   };
 }
