@@ -1,0 +1,4 @@
+# never touch line endings: the game must stay byte-for-byte the same on every computer
+* -text
+*.png binary
+*.mp3 binary
