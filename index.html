@@ -6,7 +6,7 @@
 .tree header p,.sh-spec p{display:none}
 #tal-detail p br+br{display:none}
 
-</style></head><body><title>Big Game Hunters · v30 · Echoes of the Hunt</title><meta name="claude:search" content="A pixel-art action RPG about hunting big monsters: pick one of twenty-one hunter classes, break bosses' limbs, craft gear from their parts and level up. Play solo or co-op with friends by sharing a four-letter code. Top-down view with a town hub, talents and cosmetics.">
+</style></head><body><title>Big Game Hunters · v31 · Echoes of the Hunt</title><meta name="claude:search" content="A pixel-art action RPG about hunting big monsters: pick one of twenty-one hunter classes, break bosses' limbs, craft gear from their parts and level up. Play solo or co-op with friends by sharing a four-letter code. Top-down view with a town hub, talents and cosmetics.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;700&display=swap">
@@ -32597,17 +32597,18 @@ function openHuntBrief(id) {
   const _sm = setMode; setMode = function (m) { if (m !== 'map') huntBriefClose(); return _sm.apply(this, arguments); };
 }
 // ==== 97p_prospect.js ====
-// ---------- v28 (Claude): PROSPECTING QUICK-TIME MINIGAME "Strike the Vein" ----------
-// One round per batch of ore. Five hammer strikes on a sweeping marker; the score sets the gem chance per ore for the whole batch.
-// Ore is paid when the round starts, so closing the window mid-round counts the remaining strikes as misses (no free rerolls).
-// chance per ore = base × mult, mult = 0.2 + 1.4 × points/10 (miss 0, good 1, perfect 2) → an average round (~6 pts) ≈ base, a perfect one 1.6× base.
-PROSPECT_CH.oreCopper = 0.003; PROSPECT_CH.oreIron = 0.05; PROSPECT_CH.oreGold = 0.09; PROSPECT_CH.oreDiamond = 0.15;
-const PQ_STRIKES = 5, PQ_MAX = PQ_STRIKES * 2;
-const PQ_SPEED = { oreCopper: 0.85, oreIron: 1.0, oreGold: 1.18, oreDiamond: 1.38 }; // marker sweeps per second
-const PQ_GOOD = { oreCopper: 0.20, oreIron: 0.18, oreGold: 0.16, oreDiamond: 0.14 }; // good-zone width (fraction of bar)
-const pqMult = pts => 0.2 + 1.4 * pts / PQ_MAX;
-const pqRate = pts => pts >= 10 ? 'Flawless' : pts >= 8 ? 'Masterful' : pts >= 6 ? 'Solid' : pts >= 3 ? 'Shaky' : 'Botched';
-let PQ = null; // live round
+// ---------- v31 (Claude): PROSPECTING QUICK-TIME MINIGAME "Strike the Vein" ----------
+// Every piece of ore is its own attempt. A marker sweeps the bar; only the small gold zone counts as a hit.
+// Fill the vein meter (copper 3 perfect strikes, iron 2, gold 1, diamond 1) and the ore gives a gem. One miss = rubble, next ore.
+// Prospect 10 ore = 10 attempts in a row. The ore is used when you take your first swing at it; Stop / Escape before swinging keeps it.
+// Copper is blisteringly fast with a hair-thin zone (practically luck), iron very hard, gold hard, diamond needs timing but is doable.
+const PQ_ORE = {
+  oreCopper:  { need: 3, speed: 2.6,  zone: 0.028, label: 'Blistering',  stars: 5 },
+  oreIron:    { need: 2, speed: 1.85, zone: 0.036, label: 'Brutal',      stars: 4 },
+  oreGold:    { need: 1, speed: 1.5,  zone: 0.036, label: 'Hard',        stars: 3 },
+  oreDiamond: { need: 1, speed: 1.05, zone: 0.06,  label: 'Steady hand', stars: 2 },
+};
+let PQ = null; // live run
 {
   const st = document.createElement('style');
   st.textContent = `
@@ -32616,101 +32617,109 @@ let PQ = null; // live round
 #pq h3{margin:0 0 2px;font:700 18px/1.2 var(--px,monospace);color:#ffd27a;letter-spacing:.04em}
 #pq .pq-sub{color:#c9b48a;font-size:12px;margin-bottom:8px}
 #pq canvas{display:block;width:min(640px,88vw);image-rendering:pixelated;border:2px solid #120c07;background:#120c07;cursor:pointer;touch-action:manipulation}
-#pq .pq-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
+#pq .pq-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px;min-height:34px}
 #pq .pq-foot small{color:#a8977a;text-align:left}
 #pq .pq-foot .btns{display:flex;gap:8px}
 #pq kbd{background:#3a2a18;border:1px solid #6a5034;padding:0 4px;font:inherit}
-.gm-ch2{display:block;font-size:11px;color:#6a5034;margin-top:2px}
+.gm-ch .pq-st{display:block;color:#b8860b;letter-spacing:1px;font-size:11px;margin-top:1px}
 `;
   document.head.appendChild(st);
 }
-// ---------- UI on the Prospecting tab ----------
+const pqStars = n => '★'.repeat(n) + '☆'.repeat(5 - n);
+// ---------- Prospecting tab ----------
 {
   const _ph = prospectHtml;
   prospectHtml = function () {
     let h = _ph();
-    h = h.replace(/<p class="gm-lore">[\s\S]*?<\/p>/, `<p class="gm-lore">Hand over ore and swing Grimm's hammer yourself. <b>Strike the Vein:</b> five swings – hit when the marker is in the green, dead centre for a <b style="color:#b8860b">Perfect</b>. The better you strike, the more likely each piece of ore hides a <b>Ruby, Emerald, Sapphire, Onyx or Topaz</b>. Rarer ore is harder to read but richer. Copper almost never holds a gem.</p>`);
-    for (const k of PROSPECT_ORES) h = h.replace(new RegExp(`(data-mat="${k}"[\\s\\S]*?)<span class="gm-ch"[^>]*>[^<]*<\\/span>`), `$1<span class="gm-ch" title="Gem chance per ore: average strike → perfect strike">${pct(PROSPECT_CH[k])} per ore<small class="gm-ch2">up to ${pct(PROSPECT_CH[k] * pqMult(PQ_MAX))} if flawless</small></span>`);
-    if (GM.res && GM.res.pts != null) h = h.replace(/(<canvas id="gm-fx"[^>]*><\/canvas><p>)/, `$1<b>${pqRate(GM.res.pts)} strike</b> · ${GM.res.pts}/${PQ_MAX} · ${pct(GM.res.ch)} per ore<br>`);
+    h = h.replace(/<p class="gm-lore">[\s\S]*?<\/p>/, `<p class="gm-lore">Swing Grimm's hammer yourself. <b>Strike the Vein:</b> every piece of ore is one try – hit while the marker is inside the <b style="color:#b8860b">gold zone</b> to fill the vein meter, and a full meter cracks out a <b>Ruby, Emerald, Sapphire, Onyx or Topaz</b>. One miss and the piece is rubble. Copper is near hopeless, diamond rewards a steady hand.</p>`);
+    for (const k of PROSPECT_ORES) { const D = PQ_ORE[k]; h = h.replace(new RegExp(`(data-mat="${k}"[\\s\\S]*?)<span class="gm-ch"[^>]*>[^<]*<\\/span>`), `$1<span class="gm-ch" title="Perfect strikes needed per gem · difficulty">${D.need} perfect strike${D.need > 1 ? 's' : ''}<span class="pq-st">${pqStars(D.stars)} ${D.label}</span></span>`); }
     return h;
   };
 }
 prospect = function (ore, n) {
-  const have = save.mats[ore] || 0, used = Math.min(have, n); if (used < 1 || !PROSPECT_CH[ore] || PQ) return;
-  save.mats[ore] = have - used; gemPersist();
+  const have = save.mats[ore] || 0, used = Math.min(have, n); if (used < 1 || !PQ_ORE[ore] || PQ) return;
   pqOpen(ore, used);
 };
-function pqZone(ore, i) {
-  const w = PQ_GOOD[ore] * (1 - i * 0.06), c = 0.18 + w / 2 + Math.random() * (0.64 - w);
-  return { c, w, p: w * 0.28 };
-}
-function pqOpen(ore, used) {
+let PQ_LAST = { n: 1 };
+$('smith-body').addEventListener('click', e => { const b = e.target.closest('[data-gact="pro"]'); if (b && !b.disabled) PQ_LAST = { n: b.dataset.n === 'all' ? Infinity : +b.dataset.n }; }, true);
+function pqOpen(ore, total) {
   const el = document.createElement('div'); el.id = 'pq';
-  const O = (typeof ORE_TYPES !== 'undefined' ? ORE_TYPES : []).find(o => o.item === ore);
-  el.innerHTML = `<div class="pq-box" role="dialog" aria-label="Strike the Vein"><h3>Strike the Vein</h3><div class="pq-sub">${used}× ${(O && O.name) || MAT_NAMES[ore]} on the anvil · base ${pct(PROSPECT_CH[ore])} per ore</div>
-    <canvas width="240" height="150"></canvas>
-    <div class="pq-foot"><small><kbd>Space</kbd> / <kbd>click</kbd> strike · Green = good, gold = perfect</small><div class="btns"><button class="btn" type="button" data-pq="strike">Strike!</button></div></div></div>`;
+  const O = (typeof ORE_TYPES !== 'undefined' ? ORE_TYPES : []).find(o => o.item === ore), D = PQ_ORE[ore];
+  el.innerHTML = `<div class="pq-box" role="dialog" aria-label="Strike the Vein"><h3>Strike the Vein</h3><div class="pq-sub">${total}× ${(O && O.name) || MAT_NAMES[ore]} · ${D.need} perfect strike${D.need > 1 ? 's' : ''} per gem · ${pqStars(D.stars)} ${D.label}</div>
+    <canvas width="240" height="150"></canvas><div class="pq-foot"></div></div>`;
   document.body.appendChild(el);
   const cv = el.querySelector('canvas');
-  PQ = { el, cv, g: cv.getContext('2d'), ore, used, i: 0, pts: 0, res: [], zone: pqZone(ore, 0), t0: performance.now(), ph: Math.random(), swing: -9, cracks: [], parts: [], pops: [], done: null, raf: 0, shake: 0, flash: 0 };
+  PQ = { el, cv, g: cv.getContext('2d'), ore, D, total, i: 0, used: 0, found: [], res: [], fill: 0, struck: false, phase: 'aim', phT: performance.now(), zone: 0.5, t0: performance.now(), ph: 0, swing: -9, cracks: [], parts: [], pops: [], shake: 0, flash: 0, raf: 0, gemK: null };
   PQ.g.imageSmoothingEnabled = false;
+  pqNewTarget();
   cv.addEventListener('pointerdown', e => { e.preventDefault(); pqStrike(); });
-  el.addEventListener('click', e => { const b = e.target.closest('[data-pq]'); if (!b) return; const a = b.dataset.pq; if (a === 'strike') pqStrike(); else if (a === 'again') { const o = PQ.ore; pqClose(); const n = Math.min(save.mats[o] || 0, PQ_LAST.n === Infinity ? Infinity : PQ_LAST.n); if (n >= 1) prospect(o, n); } else if (a === 'done') pqClose(); });
+  el.addEventListener('click', e => { const b = e.target.closest('[data-pq]'); if (!b) return; const a = b.dataset.pq; if (a === 'stop') pqStop(); else if (a === 'again') { const o = PQ.ore; pqClose(); const n = Math.min(save.mats[o] || 0, PQ_LAST.n); if (n >= 1) prospect(o, n); } else if (a === 'done') pqClose(); });
+  pqFoot();
   try { Sfx.tone(180, 160, 0.1, 'square', 0.04); } catch (e) {}
   pqLoop();
 }
-let PQ_LAST = { n: 1 };
-{ // remember the batch size the player picked (×1 / ×10 / All) for "Again"
-  $('smith-body').addEventListener('click', e => { const b = e.target.closest('[data-gact="pro"]'); if (b && !b.disabled) PQ_LAST = { n: b.dataset.n === 'all' ? Infinity : +b.dataset.n }; }, true);
+function pqFoot() {
+  const P = PQ; if (!P) return;
+  const f = P.el.querySelector('.pq-foot');
+  if (P.phase !== 'done') f.innerHTML = `<small><kbd>Space</kbd> / <kbd>click</kbd> strike · only the <b style="color:#ffd27a">gold zone</b> counts · <kbd>Esc</kbd> stop</small><div class="btns"><button class="btn" type="button" data-pq="stop">Stop</button></div>`;
+  else {
+    const F = P.found, names = JEWELS.filter(J => F.includes(J.k)).map(J => `<span style="color:${J.col}">${F.filter(k => k === J.k).length}× ${J.name}</span>`).join(', ');
+    f.innerHTML = `<small>${P.used} ore struck · ${F.length ? `<b>Found ${names}!</b>` : 'No gems this time.'}${P.used < P.total ? ` · ${P.total - P.used} ore kept` : ''}</small><div class="btns">${(save.mats[P.ore] || 0) >= 1 ? '<button class="btn" type="button" data-pq="again">Again</button>' : ''}<button class="btn" type="button" data-pq="done">Done</button></div>`;
+  }
 }
-function pqMarker(now) { // triangle wave 0..1..0, speed by ore, slightly faster each strike
-  const sp = PQ_SPEED[PQ.ore] * (1 + PQ.i * 0.07), u = ((now - PQ.t0) / 1000 * sp + PQ.ph) % 2;
-  return u < 1 ? u : 2 - u;
+function pqNewTarget() { // new gold zone and marker phase for every strike – no rhythm to lock onto
+  const P = PQ, w = P.D.zone; P.zone = 0.12 + w / 2 + Math.random() * (0.76 - w); P.t0 = performance.now(); P.ph = Math.random() * 2;
 }
+function pqMarker(now) { const u = ((now - PQ.t0) / 1000 * PQ.D.speed + PQ.ph) % 2; return u < 1 ? u : 2 - u; }
 function pqStrike() {
-  if (!PQ) return;
-  if (PQ.done) { if (performance.now() - PQ.done.t0 > 700) pqClose(); return; }
-  if (PQ.swing > -0.25 && performance.now() / 1000 - PQ.swing < 0.18) return; // hammer still coming down
-  const now = performance.now(), m = pqMarker(now), Z = PQ.zone, d = Math.abs(m - Z.c);
-  const r = d <= Z.p / 2 ? 2 : d <= Z.w / 2 ? 1 : 0;
-  PQ.pts += r; PQ.res.push(r); PQ.swing = now / 1000; PQ.shake = r ? 4 : 1.5; PQ.flash = r === 2 ? 1 : 0;
-  PQ.pops = [{ t: now / 1000, r, x: 120, y: 40 }];
-  // cracks + sparks on the ore
-  const n = r === 2 ? 3 : r ? 2 : 1;
-  for (let k = 0; k < n; k++) { const a = Math.random() * Math.PI * 2, L = 5 + Math.random() * 8 + r * 3; PQ.cracks.push({ a, L, j: Math.random() * 2 - 1 }); }
-  for (let k = 0; k < (r === 2 ? 26 : r ? 14 : 6); k++) { const a = -Math.PI * Math.random(), s = 30 + Math.random() * (r ? 70 : 30); PQ.parts.push({ x: 120, y: 74, vx: Math.cos(a) * s, vy: Math.sin(a) * s, t: 0, life: 0.4 + Math.random() * 0.4, c: r === 2 ? (Math.random() < 0.5 ? '#fff6c0' : '#ffd24a') : r ? (Math.random() < 0.5 ? '#ffb04a' : '#ff7a2a') : '#8a7a64' }); }
-  try {
-    if (r === 2) { Sfx.tone(1568, 1568, 0.09, 'triangle', 0.05); Sfx.tone(2093, 2093, 0.12, 'triangle', 0.04, 0.05); Sfx.noise(0.08, 0.06, 4000, 1500, 1); }
-    else if (r === 1) { Sfx.tone(988, 988, 0.08, 'triangle', 0.04); Sfx.noise(0.1, 0.06, 2500, 900, 1); }
-    else { Sfx.tone(140, 90, 0.12, 'square', 0.05); Sfx.noise(0.12, 0.05, 900, 300, 1); }
-  } catch (e) {}
-  PQ.i++;
-  if (PQ.i >= PQ_STRIKES) pqFinish(); else { PQ.zone = pqZone(PQ.ore, PQ.i); PQ.t0 = now; PQ.ph = Math.random(); }
+  const P = PQ; if (!P) return;
+  if (P.phase === 'done') { if (performance.now() - P.phT > 500) pqClose(); return; }
+  if (P.phase !== 'aim') return;
+  const now = performance.now();
+  if (now / 1000 - P.swing < 0.12) return;
+  if (!P.struck) { P.struck = true; save.mats[P.ore] = Math.max(0, (save.mats[P.ore] || 0) - 1); P.used++; gemPersist(); } // the ore is used on the first swing
+  const m = pqMarker(now), d = m - P.zone, hit = Math.abs(d) <= P.D.zone / 2;
+  P.swing = now / 1000; P.shake = hit ? 4 : 1.5;
+  for (let k = 0; k < (hit ? 2 : 1); k++) P.cracks.push({ a: Math.random() * Math.PI * 2, L: 6 + Math.random() * 9, j: Math.random() * 2 - 1 });
+  for (let k = 0; k < (hit ? 22 : 8); k++) { const a = -Math.PI * Math.random(), s = 30 + Math.random() * (hit ? 70 : 30); P.parts.push({ x: 120, y: 66, vx: Math.cos(a) * s, vy: Math.sin(a) * s, t: 0, life: 0.4 + Math.random() * 0.4, c: hit ? (Math.random() < 0.5 ? '#fff6c0' : '#ffd24a') : '#8a7a64' }); }
+  if (hit) {
+    P.fill++; P.flash = 1; P.pops = [{ t: now / 1000, s: 'PERFECT!', c: '#ffe07a' }];
+    try { Sfx.tone(1568, 1568, 0.09, 'triangle', 0.05); Sfx.tone(2093, 2093, 0.12, 'triangle', 0.04, 0.05); Sfx.noise(0.08, 0.06, 4000, 1500, 1); } catch (e) {}
+    if (P.fill >= P.D.need) { const J = JEWELS[Math.floor(Math.random() * JEWELS.length)]; save.mats[J.k] = (save.mats[J.k] || 0) + 1; P.found.push(J.k); P.gemK = J.k; P.res.push(J.k); gemPersist(); P.phase = 'gem'; P.phT = now;
+      try { [1047, 1319, 1568, 2093].forEach((f, i) => Sfx.tone(f, f, 0.14, 'triangle', 0.045, 0.1 + i * 0.07)); } catch (e) {} }
+    else pqNewTarget();
+  } else {
+    P.pops = [{ t: now / 1000, s: d < 0 ? 'EARLY' : 'LATE', c: '#ff8a7a' }]; P.res.push(0); P.phase = 'rubble'; P.phT = now;
+    try { Sfx.tone(140, 90, 0.12, 'square', 0.05); Sfx.noise(0.18, 0.06, 900, 300, 1); } catch (e) {}
+  }
+}
+function pqNext() { // advance to the next piece of ore, or finish
+  const P = PQ; P.i++; P.fill = 0; P.struck = false; P.cracks = []; P.gemK = null;
+  if (P.i >= P.total || (save.mats[P.ore] || 0) < 1) return pqFinish();
+  P.phase = 'aim'; P.phT = performance.now(); pqNewTarget();
 }
 function pqFinish() {
-  const P = PQ, ch = PROSPECT_CH[P.ore] * pqMult(P.pts), found = [];
-  for (let i = 0; i < P.used; i++) if (Math.random() < ch) { const J = JEWELS[Math.floor(Math.random() * JEWELS.length)]; save.mats[J.k] = (save.mats[J.k] || 0) + 1; found.push(J.k); }
-  P.done = { t0: performance.now(), found, ch };
-  GM.res = { ore: P.ore, used: P.used, found, t0: performance.now(), pts: P.pts, ch };
+  const P = PQ; P.phase = 'done'; P.phT = performance.now();
+  GM.res = { ore: P.ore, used: P.used, found: P.found.slice(), t0: performance.now() };
   gemPersist(); try { persist(); } catch (e) {}
-  P.el.querySelector('.pq-foot').innerHTML = `<small><b style="color:#ffd27a">${pqRate(P.pts)} strike</b> · ${P.pts}/${PQ_MAX} points → ${pct(ch)} per ore<br>${found.length ? `<b style="color:#9affb0">Found ${JEWELS.filter(J => found.includes(J.k)).map(J => found.filter(k => k === J.k).length + '× ' + J.name).join(', ')}!</b>` : 'No gems in this batch.'}</small><div class="btns">${(save.mats[P.ore] || 0) >= 1 ? '<button class="btn" type="button" data-pq="again">Again</button>' : ''}<button class="btn" type="button" data-pq="done">Done</button></div>`;
-  try {
-    Sfx.noise(0.25, 0.07, 1800, 400, 1);
-    if (found.length) [1047, 1319, 1568, 2093].forEach((f, i) => Sfx.tone(f, f, 0.14, 'triangle', 0.045, 0.25 + i * 0.08));
-  } catch (e) {}
-  if (found.length) showToast(`Prospecting: found ${JEWELS.filter(J => found.includes(J.k)).map(J => found.filter(k => k === J.k).length + '× ' + J.name).join(', ')}!`, 'hot');
+  pqFoot();
+  if (P.found.length) showToast(`Prospecting: found ${JEWELS.filter(J => P.found.includes(J.k)).map(J => P.found.filter(k => k === J.k).length + '× ' + J.name).join(', ')}!`, 'hot');
+}
+function pqStop() { // swung at the current piece = it is gone; untouched ore stays in the bag
+  const P = PQ; if (!P || P.phase === 'done') return;
+  if (P.phase === 'aim' && P.struck) P.res.push(0);
+  P.total = P.i + (P.phase === 'aim' && !P.struck ? 0 : 1); pqFinish();
 }
 function pqClose() {
   const P = PQ; if (!P) return;
-  if (!P.done) { while (P.i < PQ_STRIKES) { P.res.push(0); P.i++; } pqFinish(); } // walked away = remaining strikes miss
+  if (P.phase !== 'done') pqStop();
   cancelAnimationFrame(P.raf); P.el.remove(); PQ = null;
   if (mode === 'smith') { renderSmith(); gmAnimate(); }
 }
-// keys: Space/Enter strike, Escape closes the round (not the smithy) – captured before the game sees them
 addEventListener('keydown', e => {
   if (!PQ) return;
-  if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) { if (PQ.done && e.code !== 'Space') pqClose(); else pqStrike(); } }
-  else if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); pqClose(); }
+  if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) { if (PQ.phase === 'done' && e.code !== 'Space') pqClose(); else pqStrike(); } }
+  else if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (PQ.phase === 'done') pqClose(); else pqStop(); }
   else e.stopImmediatePropagation();
 }, true);
 addEventListener('keyup', e => { if (PQ) e.stopImmediatePropagation(); }, true);
@@ -32718,94 +32727,108 @@ addEventListener('keyup', e => { if (PQ) e.stopImmediatePropagation(); }, true);
 // ---------- drawing (240×150 logical pixels) ----------
 function pqLoop() {
   const P = PQ; if (!P) return;
-  try { pqDraw(performance.now()); } catch (e) { console.error(e); }
+  const now = performance.now();
+  if ((P.phase === 'gem' && now - P.phT > 750) || (P.phase === 'rubble' && now - P.phT > 520)) pqNext();
+  try { pqDraw(now); } catch (e) { console.error(e); }
   P.raf = requestAnimationFrame(pqLoop);
 }
 function pqDraw(now) {
-  const P = PQ, g = P.g, T = now / 1000, W = 240, H = 150;
+  const P = PQ, g = P.g, T = now / 1000, W = 240, H = 150, D = P.D;
   const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); };
   const dt = Math.min(0.05, T - (P.lastT || T)); P.lastT = T;
   P.shake = Math.max(0, P.shake - dt * 22); P.flash = Math.max(0, P.flash - dt * 3);
   const sx = Math.round((Math.random() - 0.5) * P.shake), sy = Math.round((Math.random() - 0.5) * P.shake);
-  // background: smithy wall, forge glow
+  // smithy wall + forge glow
   R(0, 0, W, H, '#1c130c');
   for (let y = 0; y < 96; y += 8) for (let x = (y / 8) % 2 ? -8 : 0; x < W; x += 16) { R(x + 1, y + 1, 14, 6, '#2a1d12'); R(x + 1, y + 1, 14, 1, '#35251a'); }
   const fl = 0.55 + 0.12 * Math.sin(T * 7) + 0.06 * Math.sin(T * 17);
   g.save(); g.globalAlpha = fl * 0.55; const gr = g.createRadialGradient(28, 70, 2, 28, 70, 70); gr.addColorStop(0, '#ff9a3a'); gr.addColorStop(1, 'rgba(255,120,40,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H); g.restore();
-  // forge mouth (left)
   R(8, 52, 40, 34, '#120c07'); R(10, 54, 36, 30, '#3a2414'); R(14, 62, 28, 20, '#120805');
   for (let k = 0; k < 9; k++) { const h = 4 + ((Math.sin(T * 9 + k * 1.7) + 1) * 4) | 0; R(16 + k * 3, 80 - h, 2, h, k % 3 ? '#ff7a1a' : '#ffd24a'); }
   R(14, 80, 28, 2, '#ffb040');
-  // floor
   R(0, 96, W, H - 96, '#2a1e14'); for (let x = 0; x < W; x += 12) R(x, 96, 1, 54, '#20160e'); R(0, 96, W, 1, '#4a3424');
   // anvil
   g.save(); g.translate(sx, sy);
   R(88, 82, 64, 8, '#120c07'); R(90, 82, 60, 6, '#4a4e5a'); R(90, 82, 60, 1, '#8a90a0'); R(84, 84, 8, 3, '#3a3e48'); R(148, 84, 10, 2, '#3a3e48');
   R(106, 90, 28, 8, '#2a2c34'); R(100, 98, 40, 6, '#3a3e48'); R(100, 98, 40, 1, '#5a5e6a');
-  // ore chunk with cracks
-  const icon = MAT_ICON[P.ore];
-  const done = P.done, burst = done ? Math.min(1, (now - done.t0) / 350) : 0;
-  if (icon && burst < 1) {
-    g.save(); g.globalAlpha = 1 - burst; g.drawImage(icon, 120 - 21, 82 - 38 - Math.round(burst * 4), 42, 42); g.restore();
-    g.save(); g.translate(120, 63);
+  // the current piece of ore (cracks grow with each perfect strike); bursts into a gem or crumbles
+  const icon = MAT_ICON[P.ore], u = (now - P.phT) / 1000;
+  const breaking = P.phase === 'gem' || P.phase === 'rubble', bu = breaking ? Math.min(1, u / 0.3) : 0;
+  if (icon && P.phase !== 'done' && bu < 1) {
+    const drop = P.phase === 'aim' && u < 0.18 ? Math.round((1 - u / 0.18) * -14) : 0; // new piece drops onto the anvil
+    g.save(); g.globalAlpha = 1 - bu; g.drawImage(icon, 99, 44 + drop, 42, 42); g.restore();
+    g.save(); g.translate(120, 63 + drop);
     for (const c of P.cracks) { let x = 0, y = 0; g.fillStyle = '#1a0e06'; for (let s = 0; s < c.L; s++) { x += Math.cos(c.a + Math.sin(s * 0.9) * 0.4 * c.j); y += Math.sin(c.a + Math.sin(s * 0.9) * 0.4 * c.j); g.fillRect(Math.round(x), Math.round(y), 1, 1); } }
     g.restore();
   }
-  if (done && burst > 0) { // chunk splits; gems (or rubble) pop out
-    for (let k = 0; k < 6; k++) { const a = -Math.PI * (0.1 + 0.8 * k / 5), d = 6 + burst * 22; R(120 + Math.cos(a) * d - 2, 66 + Math.sin(a) * d * 0.6 + burst * burst * 18, 4, 3, k % 2 ? '#6a5a48' : '#8a7a64'); }
-    const F = done.found, el = (now - done.t0) / 1000;
-    if (F.length) {
-      const show = [...new Set(F)];
-      show.forEach((k, i) => {
-        const J = JEWEL_BY[k], x = 120 + (i - (show.length - 1) / 2) * 30, u = Math.min(1, el / 0.45), y = 66 - u * 26 + Math.round(Math.sin(el * 4 + i) * 2);
-        g.save(); g.globalAlpha = 0.5 + 0.3 * Math.sin(el * 6 + i); const gg = g.createRadialGradient(x, y, 1, x, y, 20); gg.addColorStop(0, J.col); gg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gg; g.fillRect(x - 20, y - 20, 40, 40); g.restore();
-        g.drawImage(MAT_ICON[k], Math.round(x - 14), Math.round(y - 14), 28, 28);
-        const c = F.filter(q => q === k).length; if (c > 1) { g.fillStyle = '#fff6d8'; g.font = '700 9px monospace'; g.fillText('×' + c, x + 10, y - 8); }
-        if (typeof gemFxReady === 'function' && gemFxReady()) { g.save(); g.filter = J.hue < 0 ? 'grayscale(1) brightness(1.6)' : J.hue ? `hue-rotate(${J.hue}deg)` : 'none'; drawEffectFrame(g, 'gemPickup', el - i * 0.12, x, y + 12, 1); g.restore(); }
-      });
-    } else { g.fillStyle = '#c9b48a'; g.font = '700 10px monospace'; g.textAlign = 'center'; g.fillText('just rubble', 120, 58 - Math.min(1, el / 0.4) * 6); g.textAlign = 'left'; }
+  if (breaking) for (let k = 0; k < 6; k++) { const a = -Math.PI * (0.1 + 0.8 * k / 5), d = 6 + bu * 22; R(120 + Math.cos(a) * d - 2, 66 + Math.sin(a) * d * 0.6 + bu * bu * 18, 4, 3, k % 2 ? '#6a5a48' : '#8a7a64'); }
+  if (P.phase === 'gem' && P.gemK) {
+    const J = JEWEL_BY[P.gemK], k = Math.min(1, u / 0.35), x = 120, y = 66 - k * 24 + Math.round(Math.sin(u * 5) * 1.5);
+    g.save(); g.globalAlpha = 0.6; const gg = g.createRadialGradient(x, y, 1, x, y, 22); gg.addColorStop(0, J.col); gg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gg; g.fillRect(x - 22, y - 22, 44, 44); g.restore();
+    g.drawImage(MAT_ICON[P.gemK], x - 14, Math.round(y - 14), 28, 28);
+    if (typeof gemFxReady === 'function' && gemFxReady()) { g.save(); g.filter = J.hue < 0 ? 'grayscale(1) brightness(1.6)' : J.hue ? `hue-rotate(${J.hue}deg)` : 'none'; drawEffectFrame(g, 'gemPickup', u, x, y + 12, 1); g.restore(); }
+  }
+  if (P.phase === 'done') {
+    const F = [...new Set(P.found)];
+    if (F.length) F.forEach((k, i) => { const J = JEWEL_BY[k], x = 112 + (i - (F.length - 1) / 2) * 25, y = 58 + Math.round(Math.sin(T * 4 + i) * 2); g.save(); g.globalAlpha = 0.5; const gg = g.createRadialGradient(x, y, 1, x, y, 18); gg.addColorStop(0, J.col); gg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gg; g.fillRect(x - 18, y - 18, 36, 36); g.restore(); g.drawImage(MAT_ICON[k], x - 12, y - 12, 24, 24); const c = P.found.filter(q => q === k).length; if (c > 1) { g.fillStyle = '#fff6d8'; g.font = '700 9px monospace'; g.fillText('×' + c, x + 9, y - 7); } });
+    else { g.fillStyle = '#c9b48a'; g.font = '700 10px monospace'; g.textAlign = 'center'; g.fillText('just rubble', 120, 62); g.textAlign = 'left'; }
   }
   g.restore();
-  // hammer: rests up-right, slams down on strike
-  const sw = T - P.swing, down = sw >= 0 && sw < 0.32 ? (sw < 0.07 ? sw / 0.07 : 1 - (sw - 0.07) / 0.25) : 0;
-  const ang = P.done ? 0.25 : -0.35 - down * 0.72 + Math.sin(T * 3) * 0.04; // rest raised over the right, swing down onto the ore
+  // hammer
+  const sw = T - P.swing, down = sw >= 0 && sw < 0.3 ? (sw < 0.06 ? sw / 0.06 : 1 - (sw - 0.06) / 0.24) : 0;
+  const ang = P.phase === 'done' ? 0.55 : -0.35 - down * 0.72 + Math.sin(T * 3) * 0.04;
   g.save(); g.translate(170, 86); g.rotate(ang);
   R(-2, -40, 4, 40, '#120c07'); R(-1, -39, 2, 38, '#8a5a30'); R(-1, -39, 1, 38, '#b07a44'); R(-2, -6, 4, 6, '#3a2414');
   R(-13, -50, 22, 12, '#120c07'); R(-12, -49, 20, 10, '#5a5e6a'); R(-12, -49, 20, 2, '#a8aebc'); R(-12, -41, 20, 2, '#3a3e48'); R(-14, -48, 2, 8, '#2a2c34');
   g.restore();
-  // sparks
-  for (const p of P.parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 160 * dt; if (p.t < p.life) R(p.x, p.y, p.t < 0.15 ? 2 : 1, 1, p.c); }
-  P.parts = P.parts.filter(p => p.t < p.life);
-  if (P.flash > 0) { g.save(); g.globalAlpha = P.flash * 0.35; R(0, 0, W, H, '#fff6c0'); g.restore(); }
-  // timing bar
-  const bx = 20, by = 112, bw = 200, bh = 14;
+  for (const q of P.parts) { q.t += dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 160 * dt; if (q.t < q.life) R(q.x, q.y, q.t < 0.15 ? 2 : 1, 1, q.c); }
+  P.parts = P.parts.filter(q => q.t < q.life);
+  if (P.flash > 0) { g.save(); g.globalAlpha = P.flash * 0.3; R(0, 0, W, H, '#fff6c0'); g.restore(); }
+  // vein meter: one diamond per perfect strike needed
+  if (P.phase !== 'done') {
+    const n = D.need, gap = 12, x0 = 120 - (n - 1) * gap / 2;
+    g.fillStyle = '#a8977a'; g.font = '700 7px monospace'; g.textAlign = 'right'; g.fillText('VEIN', x0 - 9, 102); g.textAlign = 'left';
+    for (let k = 0; k < n; k++) {
+      const x = Math.round(x0 + k * gap), y = 99, on = k < P.fill, pulse = on && P.phase === 'gem' ? 1 + Math.sin(T * 20) * 0.5 : 1;
+      R(x - 4, y - 1, 9, 3, '#120c07'); R(x - 3, y - 2, 7, 5, '#120c07'); R(x - 2, y - 3, 5, 7, '#120c07'); R(x - 1, y - 4, 3, 9, '#120c07');
+      const c = on ? '#ffd24a' : '#3a2a18'; R(x - 3, y, 7, 1, c); R(x - 2, y - 1, 5, 3, c); R(x - 1, y - 2, 3, 5, c); R(x, y - 3, 1, 7, c);
+      if (on) { R(x - 1, y - 1, 1, 1, '#fff6c0'); if (pulse > 1.2) { g.save(); g.globalAlpha = 0.4; g.drawImage(GLOW_Y, x - 7, y - 7, 15, 15); g.restore(); } }
+    }
+  }
+  // timing bar: only the gold zone counts
+  const bx = 20, by = 110, bw = 200, bh = 12;
   R(bx - 3, by - 3, bw + 6, bh + 6, '#120c07'); R(bx - 2, by - 2, bw + 4, bh + 4, '#6a4a2a'); R(bx - 2, by - 2, bw + 4, 1, '#a07a44'); R(bx, by, bw, bh, '#2a1e14');
   for (let x = 0; x < bw; x += 10) R(bx + x, by, 1, bh, '#33261a');
-  if (!P.done) {
-    const Z = P.zone, zx = bx + (Z.c - Z.w / 2) * bw, zw = Z.w * bw, px = bx + (Z.c - Z.p / 2) * bw, pw = Math.max(2, Z.p * bw);
-    R(zx, by, zw, bh, '#2f6a2a'); R(zx, by, zw, 2, '#5aa84a'); R(zx, by + bh - 2, zw, 2, '#1e4a1c');
-    R(px, by, pw, bh, '#c8901a'); R(px, by, pw, 2, '#ffe07a'); R(px + pw / 2 - 0.5, by - 4, 1, 3, '#ffe07a'); R(px + pw / 2 - 0.5, by + bh + 1, 1, 3, '#ffe07a');
-    const m = bx + pqMarker(now) * bw;
-    R(m - 2, by - 5, 5, bh + 10, '#120c07'); R(m - 1, by - 4, 3, bh + 8, '#fff6d8'); R(m - 1, by - 4, 3, 1, '#ffffff');
-    R(m - 3, by - 7, 7, 3, '#120c07'); R(m - 2, by - 6, 5, 1, '#ffd27a');
+  if (P.phase === 'aim' || P.phase === 'gem' || P.phase === 'rubble') {
+    const zw = Math.max(3, D.zone * bw), zx = bx + P.zone * bw - zw / 2;
+    g.save(); g.globalAlpha = 0.35 + 0.15 * Math.sin(T * 6); g.drawImage(GLOW_Y, zx - 6, by - 6, zw + 12, bh + 12); g.restore();
+    R(zx, by, zw, bh, '#c8901a'); R(zx, by, zw, 2, '#ffe07a'); R(zx, by + bh - 2, zw, 2, '#8a5a12');
+    R(zx + zw / 2 - 0.5, by - 4, 1, 3, '#ffe07a'); R(zx + zw / 2 - 0.5, by + bh + 1, 1, 3, '#ffe07a');
+    if (P.phase === 'aim') {
+      const m = bx + pqMarker(now) * bw;
+      R(m - 2, by - 5, 5, bh + 10, '#120c07'); R(m - 1, by - 4, 3, bh + 8, '#fff6d8'); R(m - 1, by - 4, 3, 1, '#ffffff');
+      R(m - 3, by - 7, 7, 3, '#120c07'); R(m - 2, by - 6, 5, 1, '#ffd27a');
+    }
   } else {
-    const u = P.pts / PQ_MAX; R(bx, by, Math.round(bw * u), bh, u >= 0.8 ? '#c8901a' : u >= 0.5 ? '#2f6a2a' : '#6a3a2a'); R(bx, by, Math.round(bw * u), 2, '#ffffff55');
-    g.fillStyle = '#fff6d8'; g.font = '700 10px monospace'; g.textAlign = 'center'; g.fillText(`${pqRate(P.pts)} · ${pct(P.done.ch)} per ore`, 120, by + 11); g.textAlign = 'left';
+    g.fillStyle = '#fff6d8'; g.font = '700 9px monospace'; g.textAlign = 'center'; g.fillText(`${P.found.length} gem${P.found.length === 1 ? '' : 's'} from ${P.used} ore`, 120, by + 9); g.textAlign = 'left';
   }
-  // strike pips
-  for (let i = 0; i < PQ_STRIKES; i++) {
-    const x = 120 - PQ_STRIKES * 7 + i * 14 + 2, y = 134, r = P.res[i];
-    R(x, y, 10, 10, '#120c07'); R(x + 1, y + 1, 8, 8, r == null ? (i === P.i && !P.done ? '#4a3424' : '#2a1e14') : r === 2 ? '#ffd24a' : r === 1 ? '#5aa84a' : '#7a2a2a');
-    if (r === 2) R(x + 3, y + 3, 4, 4, '#fff6c0'); if (r === 0) { R(x + 2, y + 2, 1, 1, '#ffb0a0'); R(x + 7, y + 7, 1, 1, '#ffb0a0'); }
+  // run progress: one cell per piece of ore (a smooth bar for long runs)
+  const px = 20, py = 132, pw = 200, ph = 7, N = Math.max(1, P.total);
+  R(px - 1, py - 1, pw + 2, ph + 2, '#120c07'); R(px, py, pw, ph, '#2a1e14');
+  if (N <= 40) {
+    const cw = pw / N;
+    for (let k = 0; k < N; k++) { const r = P.res[k], x0 = Math.round(px + k * cw), x1 = Math.round(px + (k + 1) * cw) - 1, c = r ? JEWEL_BY[r].col : r === 0 ? '#5a2a22' : k === P.i && P.phase !== 'done' ? '#6a4a2a' : '#33261a'; R(x0, py, Math.max(1, x1 - x0), ph, c); if (r) R(x0, py, Math.max(1, x1 - x0), 1, '#ffffff66'); }
+  } else {
+    const done = P.res.length, w = Math.round(pw * done / N); R(px, py, w, ph, '#6a4a2a');
+    P.res.forEach((r, k) => { if (r) R(px + Math.round(pw * k / N), py, Math.max(1, Math.round(pw / N)), ph, JEWEL_BY[r].col); });
   }
-  // rating pops
+  // texts
   g.textAlign = 'center';
-  for (const q of P.pops) { const e = T - q.t; if (e > 0.8) continue; g.globalAlpha = Math.max(0, 1 - e / 0.8); g.font = `700 ${q.r === 2 ? 13 : 11}px monospace`; const txt = q.r === 2 ? 'PERFECT!' : q.r ? 'GOOD' : 'MISS'; g.fillStyle = '#120c07'; g.fillText(txt, q.x + 1, q.y - e * 18 + 1); g.fillStyle = q.r === 2 ? '#ffe07a' : q.r ? '#9aff8a' : '#ff8a7a'; g.fillText(txt, q.x, q.y - e * 18); }
-  g.globalAlpha = 1; g.textAlign = 'left';
-  P.pops = P.pops.filter(q => T - q.t < 0.8);
-  // header text
-  g.fillStyle = '#c9b48a'; g.font = '700 9px monospace'; g.fillText(P.done ? 'Done!' : `Strike ${Math.min(P.i + 1, PQ_STRIKES)} / ${PQ_STRIKES}`, 8, 12);
-  g.textAlign = 'right'; g.fillText(`${P.pts} pts`, W - 8, 12); g.textAlign = 'left';
+  for (const q of P.pops) { const e = T - q.t; if (e > 0.8) continue; g.globalAlpha = Math.max(0, 1 - e / 0.8); g.font = '700 12px monospace'; g.fillStyle = '#120c07'; g.fillText(q.s, 121, 41 - e * 16); g.fillStyle = q.c; g.fillText(q.s, 120, 40 - e * 16); }
+  g.globalAlpha = 1; P.pops = P.pops.filter(q => T - q.t < 0.8);
+  g.textAlign = 'left'; g.fillStyle = '#c9b48a'; g.font = '700 9px monospace';
+  g.fillText(P.phase === 'done' ? 'Done!' : `Ore ${Math.min(P.i + 1, N)} / ${N}`, 8, 12);
+  g.textAlign = 'right'; g.fillText(`Gems ${P.found.length}`, W - 8, 12); g.textAlign = 'left';
 }
 // ==== 98_mythic.js ====
 // ---------- v22 (Claude): MYTHICAL difficulty – runs on top of Heroic ----------
@@ -33587,30 +33610,19 @@ txAdd('dknight', 2, 2, 'xhooves', 'Thunderous Hooves', 'While mounted you take 8
   st.textContent = `
 .tier.three{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .tier.three .node{padding:6px 6px 7px;font-size:12px;min-height:52px}
-.node.tx{position:relative}
-.node.tx::after{content:'';position:absolute;top:6px;right:6px;width:6px;height:6px;background:var(--tc);transform:rotate(45deg);opacity:.75;box-shadow:0 0 0 1px #0d1411}
-.node.tx.locked::after{opacity:.25}
 .tree h3 span b{color:var(--bone);font-weight:600}
-#tal-detail .tx-tag{display:inline-block;margin-left:8px;padding:0 5px;font-size:10px;letter-spacing:.12em;color:#0d1411;background:var(--tc,#c8a040);vertical-align:2px}
 `;
   document.head.appendChild(st);
   const _b = buildTalentUI;
   buildTalentUI = function () {
     const r = _b.apply(this, arguments);
     document.querySelectorAll('#trees .tier').forEach(row => row.classList.toggle('three', row.children.length >= 3));
-    for (const t of classTalents(save.cls)) if (t.tx) { const b = $('tal-' + t.id); if (b) { b.classList.add('tx'); b.title = 'Mechanic talent'; } }
     return r;
   };
   const _r = refreshTalentUI;
   refreshTalentUI = function () {
     const r = _r.apply(this, arguments), p = localPlayer(); if (!p) return r;
     TREES[p.cls].forEach((T, ti) => { const el = $('tp' + ti); if (!el) return; const tot = classTalents(p.cls).filter(t => t.tree === ti).reduce((s, t) => s + t.max, 0); el.innerHTML = `<b>${treePoints(p.talents, ti, p.cls)}</b> / ${tot} pts`; });
-    return r;
-  };
-  const _sd = showDetail;
-  showDetail = function (t) {
-    const r = _sd.apply(this, arguments);
-    if (t && t.tx) { const b = $('tal-detail').querySelector('b'); if (b && !b.querySelector('.tx-tag')) { const tree = $('tal-' + t.id) && $('tal-' + t.id).closest('.tree'); b.insertAdjacentHTML('beforeend', '<span class="tx-tag">MECHANIC</span>'); if (tree) $('tal-detail').style.setProperty('--tc', getComputedStyle(tree).getPropertyValue('--tc')); } }
     return r;
   };
 }
