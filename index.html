@@ -6,7 +6,7 @@
 .tree header p,.sh-spec p{display:none}
 #tal-detail p br+br{display:none}
 
-</style></head><body><title>Big Game Hunters · v28 · Echoes of the Hunt</title><meta name="claude:search" content="A pixel-art action RPG about hunting big monsters: pick one of twenty-one hunter classes, break bosses' limbs, craft gear from their parts and level up. Play solo or co-op with friends by sharing a four-letter code. Top-down view with a town hub, talents and cosmetics.">
+</style></head><body><title>Big Game Hunters · v29 · Echoes of the Hunt</title><meta name="claude:search" content="A pixel-art action RPG about hunting big monsters: pick one of twenty-one hunter classes, break bosses' limbs, craft gear from their parts and level up. Play solo or co-op with friends by sharing a four-letter code. Top-down view with a town hub, talents and cosmetics.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;700&display=swap">
@@ -27009,11 +27009,14 @@ function kajUpdate(o, dt, tgt) {
         const xmin = LAIR.x - arenaR() + 24, xmax = LAIR.x + arenaR() - 24;
         if (tp.length) xs.push(clamp(pick(tp).x, xmin, xmax));
         let tries = 0; while (xs.length < lanes && tries++ < 60) { const x = rr(xmin, xmax); if (xs.every(q => Math.abs(q - x) > 64)) xs.push(x); }
-        const y0 = (WRECK ? WRECK.y : LAIR.y - 160) + 26, y1 = LAIR.y + arenaR() - 10;
+        // v29: lanes run across the WHOLE arena (top edge to bottom edge at that x) – standing behind/above the wreck is no longer a safe spot
+        const gy = (WRECK ? WRECK.y : LAIR.y - 160) + 16, R = arenaR();
         for (const x of xs) {
+          const half = Math.sqrt(Math.max(0, R * R - (x - LAIR.x) ** 2)), y0 = LAIR.y - half + 10, y1 = LAIR.y + half - 10;
           addMark('lane', x, y0, { x2: x, y2: y1, w: 30, T: 1.25 * a.f + 0.1, col: '#ff6a3a' });
-          const n = Math.round((y1 - y0) / 34);
-          for (let k = 0; k <= n; k++) world.rocks.push({ kind: 'cball', gx0: x + rr(-6, 6), gy0: y0 - 10, tx: x + rr(-5, 5), ty: y0 + k * (y1 - y0) / n, t: -(1.25 * a.f - 0.45) - k * 0.06, T: 0.45, r: 17, dmg: 30 * mul, bs: 1 });
+          const n = Math.max(1, Math.round((y1 - y0) / 34));
+          // balls leave the deck and fan out both ways along the lane (the ones nearest the guns land first)
+          for (let k = 0; k <= n; k++) { const ty = y0 + k * (y1 - y0) / n, order = Math.abs(ty - gy) / 34; world.rocks.push({ kind: 'cball', gx0: x + rr(-6, 6), gy0: gy - 26, tx: x + rr(-5, 5), ty, t: -(1.25 * a.f - 0.45) - order * 0.06, T: 0.45, r: 17, dmg: 30 * mul, bs: 1 }); }
         }
         later(1.25 * a.f - 0.2, () => Sfx.fCannon()); later(1.25 * a.f + 0.1, () => Sfx.fCannon());
       }
@@ -32593,6 +32596,217 @@ function openHuntBrief(id) {
   addEventListener('keydown', e => { if (HB && e.key === 'Escape') { e.stopPropagation(); huntBriefClose(); } }, true);
   const _sm = setMode; setMode = function (m) { if (m !== 'map') huntBriefClose(); return _sm.apply(this, arguments); };
 }
+// ==== 97p_prospect.js ====
+// ---------- v28 (Claude): PROSPECTING QUICK-TIME MINIGAME "Strike the Vein" ----------
+// One round per batch of ore. Five hammer strikes on a sweeping marker; the score sets the gem chance per ore for the whole batch.
+// Ore is paid when the round starts, so closing the window mid-round counts the remaining strikes as misses (no free rerolls).
+// chance per ore = base × mult, mult = 0.2 + 1.4 × points/10 (miss 0, good 1, perfect 2) → an average round (~6 pts) ≈ base, a perfect one 1.6× base.
+PROSPECT_CH.oreCopper = 0.003; PROSPECT_CH.oreIron = 0.05; PROSPECT_CH.oreGold = 0.09; PROSPECT_CH.oreDiamond = 0.15;
+const PQ_STRIKES = 5, PQ_MAX = PQ_STRIKES * 2;
+const PQ_SPEED = { oreCopper: 0.85, oreIron: 1.0, oreGold: 1.18, oreDiamond: 1.38 }; // marker sweeps per second
+const PQ_GOOD = { oreCopper: 0.20, oreIron: 0.18, oreGold: 0.16, oreDiamond: 0.14 }; // good-zone width (fraction of bar)
+const pqMult = pts => 0.2 + 1.4 * pts / PQ_MAX;
+const pqRate = pts => pts >= 10 ? 'Flawless' : pts >= 8 ? 'Masterful' : pts >= 6 ? 'Solid' : pts >= 3 ? 'Shaky' : 'Botched';
+let PQ = null; // live round
+{
+  const st = document.createElement('style');
+  st.textContent = `
+#pq{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(8,6,4,.72)}
+#pq .pq-box{background:linear-gradient(#2a1d12,#1a120b);border:2px solid #8a6a3a;box-shadow:0 0 0 2px #120c07,0 12px 40px #000c;padding:14px 16px 12px;max-width:94vw;color:#ece5cf;font:13px/1.35 var(--px,monospace);text-align:center}
+#pq h3{margin:0 0 2px;font:700 18px/1.2 var(--px,monospace);color:#ffd27a;letter-spacing:.04em}
+#pq .pq-sub{color:#c9b48a;font-size:12px;margin-bottom:8px}
+#pq canvas{display:block;width:min(640px,88vw);image-rendering:pixelated;border:2px solid #120c07;background:#120c07;cursor:pointer;touch-action:manipulation}
+#pq .pq-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
+#pq .pq-foot small{color:#a8977a;text-align:left}
+#pq .pq-foot .btns{display:flex;gap:8px}
+#pq kbd{background:#3a2a18;border:1px solid #6a5034;padding:0 4px;font:inherit}
+.gm-ch2{display:block;font-size:11px;color:#6a5034;margin-top:2px}
+`;
+  document.head.appendChild(st);
+}
+// ---------- UI on the Prospecting tab ----------
+{
+  const _ph = prospectHtml;
+  prospectHtml = function () {
+    let h = _ph();
+    h = h.replace(/<p class="gm-lore">[\s\S]*?<\/p>/, `<p class="gm-lore">Hand over ore and swing Grimm's hammer yourself. <b>Strike the Vein:</b> five swings – hit when the marker is in the green, dead centre for a <b style="color:#b8860b">Perfect</b>. The better you strike, the more likely each piece of ore hides a <b>Ruby, Emerald, Sapphire, Onyx or Topaz</b>. Rarer ore is harder to read but richer. Copper almost never holds a gem.</p>`);
+    for (const k of PROSPECT_ORES) h = h.replace(new RegExp(`(data-mat="${k}"[\\s\\S]*?)<span class="gm-ch"[^>]*>[^<]*<\\/span>`), `$1<span class="gm-ch" title="Gem chance per ore: average strike → perfect strike">${pct(PROSPECT_CH[k])} per ore<small class="gm-ch2">up to ${pct(PROSPECT_CH[k] * pqMult(PQ_MAX))} if flawless</small></span>`);
+    if (GM.res && GM.res.pts != null) h = h.replace(/(<canvas id="gm-fx"[^>]*><\/canvas><p>)/, `$1<b>${pqRate(GM.res.pts)} strike</b> · ${GM.res.pts}/${PQ_MAX} · ${pct(GM.res.ch)} per ore<br>`);
+    return h;
+  };
+}
+prospect = function (ore, n) {
+  const have = save.mats[ore] || 0, used = Math.min(have, n); if (used < 1 || !PROSPECT_CH[ore] || PQ) return;
+  save.mats[ore] = have - used; gemPersist();
+  pqOpen(ore, used);
+};
+function pqZone(ore, i) {
+  const w = PQ_GOOD[ore] * (1 - i * 0.06), c = 0.18 + w / 2 + Math.random() * (0.64 - w);
+  return { c, w, p: w * 0.28 };
+}
+function pqOpen(ore, used) {
+  const el = document.createElement('div'); el.id = 'pq';
+  const O = (typeof ORE_TYPES !== 'undefined' ? ORE_TYPES : []).find(o => o.item === ore);
+  el.innerHTML = `<div class="pq-box" role="dialog" aria-label="Strike the Vein"><h3>Strike the Vein</h3><div class="pq-sub">${used}× ${(O && O.name) || MAT_NAMES[ore]} on the anvil · base ${pct(PROSPECT_CH[ore])} per ore</div>
+    <canvas width="240" height="150"></canvas>
+    <div class="pq-foot"><small><kbd>Space</kbd> / <kbd>click</kbd> strike · Green = good, gold = perfect</small><div class="btns"><button class="btn" type="button" data-pq="strike">Strike!</button></div></div></div>`;
+  document.body.appendChild(el);
+  const cv = el.querySelector('canvas');
+  PQ = { el, cv, g: cv.getContext('2d'), ore, used, i: 0, pts: 0, res: [], zone: pqZone(ore, 0), t0: performance.now(), ph: Math.random(), swing: -9, cracks: [], parts: [], pops: [], done: null, raf: 0, shake: 0, flash: 0 };
+  PQ.g.imageSmoothingEnabled = false;
+  cv.addEventListener('pointerdown', e => { e.preventDefault(); pqStrike(); });
+  el.addEventListener('click', e => { const b = e.target.closest('[data-pq]'); if (!b) return; const a = b.dataset.pq; if (a === 'strike') pqStrike(); else if (a === 'again') { const o = PQ.ore; pqClose(); const n = Math.min(save.mats[o] || 0, PQ_LAST.n === Infinity ? Infinity : PQ_LAST.n); if (n >= 1) prospect(o, n); } else if (a === 'done') pqClose(); });
+  try { Sfx.tone(180, 160, 0.1, 'square', 0.04); } catch (e) {}
+  pqLoop();
+}
+let PQ_LAST = { n: 1 };
+{ // remember the batch size the player picked (×1 / ×10 / All) for "Again"
+  $('smith-body').addEventListener('click', e => { const b = e.target.closest('[data-gact="pro"]'); if (b && !b.disabled) PQ_LAST = { n: b.dataset.n === 'all' ? Infinity : +b.dataset.n }; }, true);
+}
+function pqMarker(now) { // triangle wave 0..1..0, speed by ore, slightly faster each strike
+  const sp = PQ_SPEED[PQ.ore] * (1 + PQ.i * 0.07), u = ((now - PQ.t0) / 1000 * sp + PQ.ph) % 2;
+  return u < 1 ? u : 2 - u;
+}
+function pqStrike() {
+  if (!PQ) return;
+  if (PQ.done) { if (performance.now() - PQ.done.t0 > 700) pqClose(); return; }
+  if (PQ.swing > -0.25 && performance.now() / 1000 - PQ.swing < 0.18) return; // hammer still coming down
+  const now = performance.now(), m = pqMarker(now), Z = PQ.zone, d = Math.abs(m - Z.c);
+  const r = d <= Z.p / 2 ? 2 : d <= Z.w / 2 ? 1 : 0;
+  PQ.pts += r; PQ.res.push(r); PQ.swing = now / 1000; PQ.shake = r ? 4 : 1.5; PQ.flash = r === 2 ? 1 : 0;
+  PQ.pops = [{ t: now / 1000, r, x: 120, y: 40 }];
+  // cracks + sparks on the ore
+  const n = r === 2 ? 3 : r ? 2 : 1;
+  for (let k = 0; k < n; k++) { const a = Math.random() * Math.PI * 2, L = 5 + Math.random() * 8 + r * 3; PQ.cracks.push({ a, L, j: Math.random() * 2 - 1 }); }
+  for (let k = 0; k < (r === 2 ? 26 : r ? 14 : 6); k++) { const a = -Math.PI * Math.random(), s = 30 + Math.random() * (r ? 70 : 30); PQ.parts.push({ x: 120, y: 74, vx: Math.cos(a) * s, vy: Math.sin(a) * s, t: 0, life: 0.4 + Math.random() * 0.4, c: r === 2 ? (Math.random() < 0.5 ? '#fff6c0' : '#ffd24a') : r ? (Math.random() < 0.5 ? '#ffb04a' : '#ff7a2a') : '#8a7a64' }); }
+  try {
+    if (r === 2) { Sfx.tone(1568, 1568, 0.09, 'triangle', 0.05); Sfx.tone(2093, 2093, 0.12, 'triangle', 0.04, 0.05); Sfx.noise(0.08, 0.06, 4000, 1500, 1); }
+    else if (r === 1) { Sfx.tone(988, 988, 0.08, 'triangle', 0.04); Sfx.noise(0.1, 0.06, 2500, 900, 1); }
+    else { Sfx.tone(140, 90, 0.12, 'square', 0.05); Sfx.noise(0.12, 0.05, 900, 300, 1); }
+  } catch (e) {}
+  PQ.i++;
+  if (PQ.i >= PQ_STRIKES) pqFinish(); else { PQ.zone = pqZone(PQ.ore, PQ.i); PQ.t0 = now; PQ.ph = Math.random(); }
+}
+function pqFinish() {
+  const P = PQ, ch = PROSPECT_CH[P.ore] * pqMult(P.pts), found = [];
+  for (let i = 0; i < P.used; i++) if (Math.random() < ch) { const J = JEWELS[Math.floor(Math.random() * JEWELS.length)]; save.mats[J.k] = (save.mats[J.k] || 0) + 1; found.push(J.k); }
+  P.done = { t0: performance.now(), found, ch };
+  GM.res = { ore: P.ore, used: P.used, found, t0: performance.now(), pts: P.pts, ch };
+  gemPersist(); try { persist(); } catch (e) {}
+  P.el.querySelector('.pq-foot').innerHTML = `<small><b style="color:#ffd27a">${pqRate(P.pts)} strike</b> · ${P.pts}/${PQ_MAX} points → ${pct(ch)} per ore<br>${found.length ? `<b style="color:#9affb0">Found ${JEWELS.filter(J => found.includes(J.k)).map(J => found.filter(k => k === J.k).length + '× ' + J.name).join(', ')}!</b>` : 'No gems in this batch.'}</small><div class="btns">${(save.mats[P.ore] || 0) >= 1 ? '<button class="btn" type="button" data-pq="again">Again</button>' : ''}<button class="btn" type="button" data-pq="done">Done</button></div>`;
+  try {
+    Sfx.noise(0.25, 0.07, 1800, 400, 1);
+    if (found.length) [1047, 1319, 1568, 2093].forEach((f, i) => Sfx.tone(f, f, 0.14, 'triangle', 0.045, 0.25 + i * 0.08));
+  } catch (e) {}
+  if (found.length) showToast(`Prospecting: found ${JEWELS.filter(J => found.includes(J.k)).map(J => found.filter(k => k === J.k).length + '× ' + J.name).join(', ')}!`, 'hot');
+}
+function pqClose() {
+  const P = PQ; if (!P) return;
+  if (!P.done) { while (P.i < PQ_STRIKES) { P.res.push(0); P.i++; } pqFinish(); } // walked away = remaining strikes miss
+  cancelAnimationFrame(P.raf); P.el.remove(); PQ = null;
+  if (mode === 'smith') { renderSmith(); gmAnimate(); }
+}
+// keys: Space/Enter strike, Escape closes the round (not the smithy) – captured before the game sees them
+addEventListener('keydown', e => {
+  if (!PQ) return;
+  if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) { if (PQ.done && e.code !== 'Space') pqClose(); else pqStrike(); } }
+  else if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); pqClose(); }
+  else e.stopImmediatePropagation();
+}, true);
+addEventListener('keyup', e => { if (PQ) e.stopImmediatePropagation(); }, true);
+{ const _sm = setMode; setMode = function (m) { if (PQ && m !== 'smith') pqClose(); return _sm.apply(this, arguments); }; }
+// ---------- drawing (240×150 logical pixels) ----------
+function pqLoop() {
+  const P = PQ; if (!P) return;
+  try { pqDraw(performance.now()); } catch (e) { console.error(e); }
+  P.raf = requestAnimationFrame(pqLoop);
+}
+function pqDraw(now) {
+  const P = PQ, g = P.g, T = now / 1000, W = 240, H = 150;
+  const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); };
+  const dt = Math.min(0.05, T - (P.lastT || T)); P.lastT = T;
+  P.shake = Math.max(0, P.shake - dt * 22); P.flash = Math.max(0, P.flash - dt * 3);
+  const sx = Math.round((Math.random() - 0.5) * P.shake), sy = Math.round((Math.random() - 0.5) * P.shake);
+  // background: smithy wall, forge glow
+  R(0, 0, W, H, '#1c130c');
+  for (let y = 0; y < 96; y += 8) for (let x = (y / 8) % 2 ? -8 : 0; x < W; x += 16) { R(x + 1, y + 1, 14, 6, '#2a1d12'); R(x + 1, y + 1, 14, 1, '#35251a'); }
+  const fl = 0.55 + 0.12 * Math.sin(T * 7) + 0.06 * Math.sin(T * 17);
+  g.save(); g.globalAlpha = fl * 0.55; const gr = g.createRadialGradient(28, 70, 2, 28, 70, 70); gr.addColorStop(0, '#ff9a3a'); gr.addColorStop(1, 'rgba(255,120,40,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H); g.restore();
+  // forge mouth (left)
+  R(8, 52, 40, 34, '#120c07'); R(10, 54, 36, 30, '#3a2414'); R(14, 62, 28, 20, '#120805');
+  for (let k = 0; k < 9; k++) { const h = 4 + ((Math.sin(T * 9 + k * 1.7) + 1) * 4) | 0; R(16 + k * 3, 80 - h, 2, h, k % 3 ? '#ff7a1a' : '#ffd24a'); }
+  R(14, 80, 28, 2, '#ffb040');
+  // floor
+  R(0, 96, W, H - 96, '#2a1e14'); for (let x = 0; x < W; x += 12) R(x, 96, 1, 54, '#20160e'); R(0, 96, W, 1, '#4a3424');
+  // anvil
+  g.save(); g.translate(sx, sy);
+  R(88, 82, 64, 8, '#120c07'); R(90, 82, 60, 6, '#4a4e5a'); R(90, 82, 60, 1, '#8a90a0'); R(84, 84, 8, 3, '#3a3e48'); R(148, 84, 10, 2, '#3a3e48');
+  R(106, 90, 28, 8, '#2a2c34'); R(100, 98, 40, 6, '#3a3e48'); R(100, 98, 40, 1, '#5a5e6a');
+  // ore chunk with cracks
+  const icon = MAT_ICON[P.ore];
+  const done = P.done, burst = done ? Math.min(1, (now - done.t0) / 350) : 0;
+  if (icon && burst < 1) {
+    g.save(); g.globalAlpha = 1 - burst; g.drawImage(icon, 120 - 21, 82 - 38 - Math.round(burst * 4), 42, 42); g.restore();
+    g.save(); g.translate(120, 63);
+    for (const c of P.cracks) { let x = 0, y = 0; g.fillStyle = '#1a0e06'; for (let s = 0; s < c.L; s++) { x += Math.cos(c.a + Math.sin(s * 0.9) * 0.4 * c.j); y += Math.sin(c.a + Math.sin(s * 0.9) * 0.4 * c.j); g.fillRect(Math.round(x), Math.round(y), 1, 1); } }
+    g.restore();
+  }
+  if (done && burst > 0) { // chunk splits; gems (or rubble) pop out
+    for (let k = 0; k < 6; k++) { const a = -Math.PI * (0.1 + 0.8 * k / 5), d = 6 + burst * 22; R(120 + Math.cos(a) * d - 2, 66 + Math.sin(a) * d * 0.6 + burst * burst * 18, 4, 3, k % 2 ? '#6a5a48' : '#8a7a64'); }
+    const F = done.found, el = (now - done.t0) / 1000;
+    if (F.length) {
+      const show = [...new Set(F)];
+      show.forEach((k, i) => {
+        const J = JEWEL_BY[k], x = 120 + (i - (show.length - 1) / 2) * 30, u = Math.min(1, el / 0.45), y = 66 - u * 26 + Math.round(Math.sin(el * 4 + i) * 2);
+        g.save(); g.globalAlpha = 0.5 + 0.3 * Math.sin(el * 6 + i); const gg = g.createRadialGradient(x, y, 1, x, y, 20); gg.addColorStop(0, J.col); gg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gg; g.fillRect(x - 20, y - 20, 40, 40); g.restore();
+        g.drawImage(MAT_ICON[k], Math.round(x - 14), Math.round(y - 14), 28, 28);
+        const c = F.filter(q => q === k).length; if (c > 1) { g.fillStyle = '#fff6d8'; g.font = '700 9px monospace'; g.fillText('×' + c, x + 10, y - 8); }
+        if (typeof gemFxReady === 'function' && gemFxReady()) { g.save(); g.filter = J.hue < 0 ? 'grayscale(1) brightness(1.6)' : J.hue ? `hue-rotate(${J.hue}deg)` : 'none'; drawEffectFrame(g, 'gemPickup', el - i * 0.12, x, y + 12, 1); g.restore(); }
+      });
+    } else { g.fillStyle = '#c9b48a'; g.font = '700 10px monospace'; g.textAlign = 'center'; g.fillText('just rubble', 120, 58 - Math.min(1, el / 0.4) * 6); g.textAlign = 'left'; }
+  }
+  g.restore();
+  // hammer: rests up-right, slams down on strike
+  const sw = T - P.swing, down = sw >= 0 && sw < 0.32 ? (sw < 0.07 ? sw / 0.07 : 1 - (sw - 0.07) / 0.25) : 0;
+  const ang = P.done ? 0.25 : -0.35 - down * 0.72 + Math.sin(T * 3) * 0.04; // rest raised over the right, swing down onto the ore
+  g.save(); g.translate(170, 86); g.rotate(ang);
+  R(-2, -40, 4, 40, '#120c07'); R(-1, -39, 2, 38, '#8a5a30'); R(-1, -39, 1, 38, '#b07a44'); R(-2, -6, 4, 6, '#3a2414');
+  R(-13, -50, 22, 12, '#120c07'); R(-12, -49, 20, 10, '#5a5e6a'); R(-12, -49, 20, 2, '#a8aebc'); R(-12, -41, 20, 2, '#3a3e48'); R(-14, -48, 2, 8, '#2a2c34');
+  g.restore();
+  // sparks
+  for (const p of P.parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 160 * dt; if (p.t < p.life) R(p.x, p.y, p.t < 0.15 ? 2 : 1, 1, p.c); }
+  P.parts = P.parts.filter(p => p.t < p.life);
+  if (P.flash > 0) { g.save(); g.globalAlpha = P.flash * 0.35; R(0, 0, W, H, '#fff6c0'); g.restore(); }
+  // timing bar
+  const bx = 20, by = 112, bw = 200, bh = 14;
+  R(bx - 3, by - 3, bw + 6, bh + 6, '#120c07'); R(bx - 2, by - 2, bw + 4, bh + 4, '#6a4a2a'); R(bx - 2, by - 2, bw + 4, 1, '#a07a44'); R(bx, by, bw, bh, '#2a1e14');
+  for (let x = 0; x < bw; x += 10) R(bx + x, by, 1, bh, '#33261a');
+  if (!P.done) {
+    const Z = P.zone, zx = bx + (Z.c - Z.w / 2) * bw, zw = Z.w * bw, px = bx + (Z.c - Z.p / 2) * bw, pw = Math.max(2, Z.p * bw);
+    R(zx, by, zw, bh, '#2f6a2a'); R(zx, by, zw, 2, '#5aa84a'); R(zx, by + bh - 2, zw, 2, '#1e4a1c');
+    R(px, by, pw, bh, '#c8901a'); R(px, by, pw, 2, '#ffe07a'); R(px + pw / 2 - 0.5, by - 4, 1, 3, '#ffe07a'); R(px + pw / 2 - 0.5, by + bh + 1, 1, 3, '#ffe07a');
+    const m = bx + pqMarker(now) * bw;
+    R(m - 2, by - 5, 5, bh + 10, '#120c07'); R(m - 1, by - 4, 3, bh + 8, '#fff6d8'); R(m - 1, by - 4, 3, 1, '#ffffff');
+    R(m - 3, by - 7, 7, 3, '#120c07'); R(m - 2, by - 6, 5, 1, '#ffd27a');
+  } else {
+    const u = P.pts / PQ_MAX; R(bx, by, Math.round(bw * u), bh, u >= 0.8 ? '#c8901a' : u >= 0.5 ? '#2f6a2a' : '#6a3a2a'); R(bx, by, Math.round(bw * u), 2, '#ffffff55');
+    g.fillStyle = '#fff6d8'; g.font = '700 10px monospace'; g.textAlign = 'center'; g.fillText(`${pqRate(P.pts)} · ${pct(P.done.ch)} per ore`, 120, by + 11); g.textAlign = 'left';
+  }
+  // strike pips
+  for (let i = 0; i < PQ_STRIKES; i++) {
+    const x = 120 - PQ_STRIKES * 7 + i * 14 + 2, y = 134, r = P.res[i];
+    R(x, y, 10, 10, '#120c07'); R(x + 1, y + 1, 8, 8, r == null ? (i === P.i && !P.done ? '#4a3424' : '#2a1e14') : r === 2 ? '#ffd24a' : r === 1 ? '#5aa84a' : '#7a2a2a');
+    if (r === 2) R(x + 3, y + 3, 4, 4, '#fff6c0'); if (r === 0) { R(x + 2, y + 2, 1, 1, '#ffb0a0'); R(x + 7, y + 7, 1, 1, '#ffb0a0'); }
+  }
+  // rating pops
+  g.textAlign = 'center';
+  for (const q of P.pops) { const e = T - q.t; if (e > 0.8) continue; g.globalAlpha = Math.max(0, 1 - e / 0.8); g.font = `700 ${q.r === 2 ? 13 : 11}px monospace`; const txt = q.r === 2 ? 'PERFECT!' : q.r ? 'GOOD' : 'MISS'; g.fillStyle = '#120c07'; g.fillText(txt, q.x + 1, q.y - e * 18 + 1); g.fillStyle = q.r === 2 ? '#ffe07a' : q.r ? '#9aff8a' : '#ff8a7a'; g.fillText(txt, q.x, q.y - e * 18); }
+  g.globalAlpha = 1; g.textAlign = 'left';
+  P.pops = P.pops.filter(q => T - q.t < 0.8);
+  // header text
+  g.fillStyle = '#c9b48a'; g.font = '700 9px monospace'; g.fillText(P.done ? 'Done!' : `Strike ${Math.min(P.i + 1, PQ_STRIKES)} / ${PQ_STRIKES}`, 8, 12);
+  g.textAlign = 'right'; g.fillText(`${P.pts} pts`, W - 8, 12); g.textAlign = 'left';
+}
 // ==== 98_mythic.js ====
 // ---------- v22 (Claude): MYTHICAL difficulty – runs on top of Heroic ----------
 // Bosses: 2× Heroic health (parts too), 1.5× Heroic damage, 25% faster (movement, attacks, cooldowns). 5× XP (bosses and monsters on the hunt).
@@ -32647,6 +32861,51 @@ function mythicPick() {
     if (b) { b.setAttribute('aria-pressed', String(m)); b.classList.toggle('locked', !mythicUnlocked()); b.innerHTML = 'Mythical' + (mythicUnlocked() ? '' : '<small>locked</small>'); b.title = mythicUnlocked() ? 'Mythical: bosses have 2× Heroic health, 1.5× damage and are 25% faster. 5× experience, 20 gold per kill, 10× Crown gem chance.' : 'Finish every Heroic quest to unlock'; }
     if (m && hb) hb.setAttribute('aria-pressed', 'false');
   };
+}
+// ==== 98x_eprompt.js ====
+// ---------- v29 (Claude): INTERACT KEY PROMPT IN THE WORLD ----------
+// E is both "Ability E" and "interact". A key-cap badge now floats above the NPC/object:
+//   bright gold, bobbing = you are in range, pressing E interacts (no ability is cast);
+//   small grey = something to talk to nearby, step closer.
+// Local only (each player sees their own prompt), no network, no gameplay change.
+const EP_H = { mayor: 46, guild: 44, witch: 46, caravan: 46, hall: 40, smith: 46, champ: 64, wish: 34, arena_start: 48, sign: 38, arena_board: 42, bgh_inn: 30, bench: 30, board: 46 };
+const EP_NEAR = 46; // extra distance beyond the use radius where the grey hint shows
+function epTargets(p) {
+  const out = [];
+  if (!p || p.state === 'dead' || mode !== 'play' || TRAVEL.on || combat()) return out;
+  for (const q of TOWN.inter) { const d = Math.hypot(p.x - q.x, p.y - q.y - 4); if (d < q.r + EP_NEAR) out.push({ x: q.x, y: q.y, h: EP_H[q.id] ?? 44, on: q.id === p.nearI, d: d - q.r }); }
+  const camp = campfires[CAMP_I];
+  if (camp && camp.bench) { const d = Math.hypot(p.x - camp.bench.x, p.y - camp.bench.y - 6); if (d < 30 + EP_NEAR) out.push({ x: camp.bench.x, y: camp.bench.y, h: EP_H.bench, on: !!p.nearBench && !p.nearI, d: d - 30 }); }
+  if (camp && camp.board) { const d = Math.hypot(p.x - camp.board.x, p.y - camp.board.y - 4); if (d < 26 + EP_NEAR) out.push({ x: camp.board.x, y: camp.board.y, h: EP_H.board, on: !!p.nearBoard && !p.nearBench && !p.nearI, d: d - 26 }); }
+  return out;
+}
+function epBadge(x, y, label, on, fade) {
+  // key cap: outline, face, bevel, letter (pixel font); width grows for longer labels ("Num 2")
+  const w = Math.max(11, label.length * 4 + 6), h = 11, x0 = Math.round(x - w / 2), y0 = Math.round(y - h);
+  ctx.globalAlpha = fade * (on ? 1 : 0.62);
+  if (on) { ctx.globalAlpha = fade * (0.42 + 0.18 * Math.sin(rtime * 5)); ctx.drawImage(GLOW_Y, x0 - 9, y0 - 9, w + 18, h + 18); ctx.globalAlpha = fade; }
+  ctx.fillStyle = '#0a0f0b'; ctx.fillRect(x0, y0 + 1, w, h - 1); ctx.fillRect(x0 + 1, y0, w - 2, h + 1);
+  ctx.fillStyle = on ? '#8a5a12' : '#3a3e3a'; ctx.fillRect(x0 + 1, y0 + 1, w - 2, h - 1); // bevel (bottom)
+  ctx.fillStyle = on ? '#ffd84a' : '#9aa49a'; ctx.fillRect(x0 + 1, y0 + 1, w - 2, h - 3); // face
+  ctx.fillStyle = on ? '#fff4c8' : '#c8d0c8'; ctx.fillRect(x0 + 2, y0 + 1, w - 4, 1); // top light
+  ctx.fillStyle = on ? '#2a1a04' : '#1e221e'; glyphs(label.toUpperCase(), Math.round(x - (label.length * 4 - 1) / 2), y0 + 3, 1);
+  if (on) { ctx.fillStyle = '#0a0f0b'; ctx.fillRect(Math.round(x) - 2, y0 + h + 1, 5, 1); ctx.fillRect(Math.round(x) - 1, y0 + h + 2, 3, 1); ctx.fillStyle = '#ffd84a'; ctx.fillRect(Math.round(x) - 1, y0 + h + 1, 3, 1); ctx.fillRect(Math.round(x), y0 + h + 2, 1, 1); }
+  ctx.globalAlpha = 1;
+}
+function drawInteractPrompts() {
+  const p = localPlayer(); if (!p || !MAP) return;
+  const label = keyLabel((KEYMAP.s2 || [])[0]) || 'E';
+  for (const t of epTargets(p)) {
+    const x = Math.round(t.x - cam.x), bob = t.on ? Math.round(Math.sin(rtime * 4) * 1.5) : 0, y = Math.round(t.y - cam.y - t.h + bob);
+    if (x < -20 || x > VW + 20 || y < -20 || y > VH + 20) continue;
+    epBadge(x, y, label, t.on, t.on ? 1 : clamp(1 - t.d / EP_NEAR, 0.25, 1));
+  }
+}
+{ const _dg = drawGlyph; drawGlyph = function () { try { drawInteractPrompts(); } catch (e) {} return _dg.apply(this, arguments); }; }
+// the bottom HUD prompt also shows the real bound key (it was hard-coded to "E")
+{
+  const _ep = () => { const el = H && H.prompt; if (!el || el.hidden) return; const k = keyLabel((KEYMAP.s2 || [])[0]) || 'E', kb = el.querySelector('kbd'); if (kb && kb.textContent !== k) kb.textContent = k; };
+  const _dg2 = drawGlyph; drawGlyph = function () { const r = _dg2.apply(this, arguments); _ep(); return r; };
 }
 // ==== 98z_v25.js ====
 // ---------- v25 (Claude): one champion technique per character + Heroic aura "Spectral Colossus" ----------
