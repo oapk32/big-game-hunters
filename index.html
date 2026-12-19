@@ -6,7 +6,7 @@
 .tree header p,.sh-spec p{display:none}
 #tal-detail p br+br{display:none}
 
-</style></head><body><title>Big Game Hunters · v29 · Echoes of the Hunt</title><meta name="claude:search" content="A pixel-art action RPG about hunting big monsters: pick one of twenty-one hunter classes, break bosses' limbs, craft gear from their parts and level up. Play solo or co-op with friends by sharing a four-letter code. Top-down view with a town hub, talents and cosmetics.">
+</style></head><body><title>Big Game Hunters · v30 · Echoes of the Hunt</title><meta name="claude:search" content="A pixel-art action RPG about hunting big monsters: pick one of twenty-one hunter classes, break bosses' limbs, craft gear from their parts and level up. Play solo or co-op with friends by sharing a four-letter code. Top-down view with a town hub, talents and cosmetics.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;700&display=swap">
@@ -23198,7 +23198,7 @@ function canLeadMob(e){
   return !e.zl&&!e.zJ&&!(e.zRise>0)&&!(e.huntNetT>0)&&!e.huntBound&&!e.gone&&
     (e.state==='chase'||e.state==='wander')&&!(Math.abs(e.kx||0)+Math.abs(e.ky||0)>1);
 }
-const NET_V = 107;
+const NET_V = 108;
 const INPUT_SEQ_INDEX = 18; // hold2 remains at index 17.
 const HORDE_SNAP_TAG = -1;
 const NET_COSM = new Set(['impact', 'hitspark', 'hitline', 'phit', 'launch', 'nsoul', 'samcut', 'cast']);
@@ -33303,6 +33303,317 @@ function w3Worn(p) {
   };
 }
 for (const c of W3_ITEMS) { c.price = 200; c.prem = true; if (!COS_BY[c.id]) COSM.push(c); COS_BY[c.id] = c; }
+// ==== 99x_talents.js ====
+// ---------- v30 (Claude): BALANCE + TALENT TREES TO 13 POINTS ----------
+// 1) Balance asked for: Hellhound +5 % HP and damage (all difficulties – heroic/mythic scale from these), Grave Horde a little bigger,
+//    Pyromaniac Sunbomb −5 %, Tinker turret +3 %, Tinker Scavenger = every wrench hit knocks out a part.
+// 2) Every talent tree now holds exactly 13 points (3+3 / 2+2 / 2 / 1 like the original classes).
+//    Trees that were short get a few ranks on linear talents and new ONE-POINT talents with small mechanics
+//    (rotation links, windows after a cast, reactions to dodges/hits, class-state conditions). Host/solo only, like all combat.
+// ---------- 1) balance ----------
+BOSS_DEF.hound.hp = Math.round(BOSS_DEF.hound.hp * 1.05); BOSS_DEF.hound.dmgMul = +(BOSS_DEF.hound.dmgMul * 1.05).toFixed(4);
+HORDE.normal = [HORDE.normal[0] + 8, HORDE.normal[1]]; HORDE.heroic = [HORDE.heroic[0] + 8, HORDE.heroic[1]]; HORDE.cap += 2; BOSS_DEF.horde.hp = HORDE.normal[0];
+{
+  const _bs = baseStats;
+  baseStats = function (p) {
+    const s = _bs.apply(this, arguments);
+    if (p.cls === 'pyro' && s.pyBlast) s.pyBlast *= 0.95;
+    if (p.cls === 'tinker') { if (s.turretDmg) s.turretDmg *= 1.03; if ((p.talents.tkscav || 0) > 0) s.partChance = 1; }
+    return s;
+  };
+}
+{ const sc = TALENTS.find(t => t.cls === 'tinker' && t.id === 'tkscav'); if (sc) { sc.max = 1; sc.desc = () => 'Every wrench hit on a monster knocks out a spare part.'; } }
+// ---------- 2a) more ranks on linear talents ----------
+for (const [cls, id] of [['necro', 'nlarmy'], ['necro', 'nfdmg'], ['necro', 'ndreaver'], ['samurai', 'smfore'], ['trickster', 'trlife'], ['trickster', 'trlong'], ['wizard', 'wzmore']]) { const t = TALENTS.find(t => t.cls === cls && t.id === id); if (t) t.max = 3; }
+// ---------- 2b) framework ----------
+const TXS = {}; // cls -> [spec]
+const TXK = {}; // cls -> cooldown keys we watch for casts
+function txAdd(cls, tree, tier, id, name, desc, fx) {
+  TALENTS.push({ cls, id, tree, tier, max: 1, name, desc: () => desc, tx: 1 });
+  (TXS[cls] = TXS[cls] || []).push({ id, fx });
+  if (fx.keys) for (const k of fx.keys) { TXK[cls] = TXK[cls] || new Set(); TXK[cls].add(k); }
+}
+const txOn = (p, id) => (p.talents && p.talents[id] || 0) > 0;
+const txSt = (p, id) => { const T = p._tx || (p._tx = {}); return T[id] || (T[id] = {}); };
+const txAct = p => { const L = TXS[p.cls]; return L ? L.filter(s => txOn(p, s.id)) : []; };
+const txCut = (p, k, s) => { if (p.cds && p.cds[k] > 0) p.cds[k] = Math.max(0, p.cds[k] - s); };
+const txNow = () => world.time;
+const txLow = (o, f) => o.maxHp > 0 && o.hp / o.maxHp < f;
+const txFrozen = o => o.slowT > 0 && o.slowAmt >= 0.6;
+const txSay = (p, s, c) => { if (!p._txSayT || txNow() - p._txSayT > 0.8) { p._txSayT = txNow(); addText(p.x, p.y - 34, s, c || '#ffe9a8', false, 0.7); } };
+function txShield(p, frac, dur) { p._txSh = Math.max(p._txSh || 0, p.stats.maxHp * frac); p._txShT = dur; txSay(p, 'SHIELD', '#bfe3ff'); }
+// helpers for the common shapes
+const TXW = { // timed window started by something, consumed by hits
+  open(X, dur, n) { X.until = txNow() + dur; X.n = n ?? 99; },
+  live(X) { return X.until > txNow() && X.n > 0; },
+  use(X) { X.n--; },
+};
+const txCombo = (X, gap) => { const t = txNow(); X.c = X.lt && t - X.lt < gap ? (X.c || 0) + 1 : 1; X.lt = t; return X.c; };
+const txStill = (p, X, need) => (X.still || 0) >= need;
+// ---------- hooks ----------
+{
+  const _de = damageEnemy;
+  damageEnemy = function (o, amount, partKey, opt) {
+    const p = opt && opt.src;
+    if (p && p.stats && p.talents && TXS[p.cls] && o && o.state !== 'dead' && !o.gone) {
+      const act = txAct(p);
+      if (act.length) {
+        let m = 1; for (const s of act) if (s.fx.dmg) { const r = s.fx.dmg(p, o, partKey, opt, txSt(p, s.id)); if (r) m *= r; }
+        amount *= m;
+        const hp0 = o.hp, res = _de.call(this, o, amount, partKey, opt);
+        if (!opt.dot && o.hp < hp0) for (const s of act) if (s.fx.hit) s.fx.hit(p, o, partKey, opt, txSt(p, s.id), hp0 - o.hp);
+        return res;
+      }
+    }
+    return _de.apply(this, arguments);
+  };
+  const _hp = hurtPlayer;
+  hurtPlayer = function (p, dmg, kx, ky, hopt) {
+    if (!p || p.minion || !p.talents || !TXS[p.cls]) return _hp.apply(this, arguments);
+    const act = txAct(p); if (!act.length && !(p._txSh > 0)) return _hp.apply(this, arguments);
+    let m = 1; for (const s of act) if (s.fx.taken) { const r = s.fx.taken(p, dmg, hopt, txSt(p, s.id)); if (r) m *= r; }
+    dmg *= m;
+    if (p._txSh > 0 && dmg > 0 && !(p.state === 'roll' && p.rollT > IF0 && p.rollT < IF1)) { const a = Math.min(p._txSh, dmg); p._txSh -= a; dmg -= a; addText(p.x, p.y - 30, 'ABSORB ' + Math.round(a), '#bfe3ff', false, 0.5); if (dmg <= 0.01) { p.iframe = Math.max(p.iframe || 0, 0.25); return 'none'; } }
+    const hp0 = p.hp, res = _hp.call(this, p, dmg, kx, ky, hopt);
+    if (res === 'dodge') { for (const s of act) if (s.fx.dodge) s.fx.dodge(p, txSt(p, s.id)); }
+    else if (p.hp < hp0) for (const s of act) if (s.fx.hurt) s.fx.hurt(p, hp0 - p.hp, txSt(p, s.id));
+    return res;
+  };
+  const _ms = moveSpeedOf;
+  moveSpeedOf = function (p) {
+    let v = _ms.apply(this, arguments);
+    if (p && p.talents && TXS[p.cls]) for (const s of txAct(p)) if (s.fx.speed) { const r = s.fx.speed(p, txSt(p, s.id)); if (r) v *= r; }
+    return v;
+  };
+  const _km = killMob;
+  killMob = function (e, src) {
+    const r = _km.apply(this, arguments);
+    if (src && src.talents && TXS[src.cls]) for (const s of txAct(src)) if (s.fx.kill) s.fx.kill(src, e, txSt(src, s.id));
+    return r;
+  };
+  const _up = updatePlayer;
+  updatePlayer = function (p, it, dt) {
+    if (!p || !p.talents || !TXS[p.cls]) return _up.apply(this, arguments);
+    const keys = TXK[p.cls], pre = {}; if (keys && p.cds) for (const k of keys) pre[k] = p.cds[k] || 0;
+    const st0 = p.state, souls0 = p.souls, el0 = p.elem, ev0 = p.stormOn, form0 = p.form;
+    const r = _up.apply(this, arguments);
+    if (p.state === 'dead') { p._txSh = 0; return r; }
+    if (p._txShT > 0) { p._txShT -= dt; if (p._txShT <= 0) p._txSh = 0; }
+    const act = txAct(p); if (!act.length) return r;
+    const moving = Math.hypot(p.vx || 0, p.vy || 0) > 8;
+    for (const s of act) {
+      const X = txSt(p, s.id); X.still = moving ? 0 : (X.still || 0) + dt;
+      if (s.fx.cast && keys) for (const k of s.fx.keys || []) if ((p.cds[k] || 0) > pre[k] + 0.25) s.fx.cast(p, k, X);
+      if (s.fx.roll && p.state === 'roll' && st0 !== 'roll') s.fx.roll(p, X);
+      if (s.fx.souls && souls0 != null && p.souls < souls0 - 0.5) s.fx.souls(p, souls0 - p.souls, X);
+      if (s.fx.elem && el0 != null && p.elem !== el0) s.fx.elem(p, X);
+      if (s.fx.evo && ev0 && !p.stormOn) s.fx.evo(p, X);
+      if (s.fx.form && form0 !== p.form) s.fx.form(p, form0, X);
+      if (s.fx.tick) s.fx.tick(p, dt, X);
+    }
+    return r;
+  };
+}
+// ---------- 2c) the new one-point talents (class / tree / tier) ----------
+// ELEMENTALIST · Fire
+txAdd('elementalist', 0, 1, 'xweave', 'Elemental Weave', 'Switching element empowers your next two hits within 3 s by 12% (once every 4 s).',
+  { elem(p, X) { if (!(X.cd > txNow())) { X.cd = txNow() + 4; TXW.open(X, 3, 2); txSay(p, 'WEAVE', '#ffb04a'); } }, dmg(p, o, k, opt, X) { if (!opt.dot && TXW.live(X)) { TXW.use(X); return 1.12; } } });
+txAdd('elementalist', 0, 2, 'xfanned', 'Fanned Flames', 'You deal 7% more damage to burning monsters.',
+  { dmg: (p, o) => o.burnT > 0 ? 1.07 : 1 });
+// FIGHTER · Boxing
+txAdd('fighter', 0, 1, 'xcombo', 'Combination Puncher', 'Every fifth hit in a row (no more than 1.5 s between hits) lands for 40% more.',
+  { dmg(p, o, k, opt, X) { if (opt.dot) return; return txCombo(X, 1.5) % 5 === 0 ? 1.4 : 1; } });
+txAdd('fighter', 0, 2, 'xbob', 'Bob and Weave', 'Rolling through an attack makes your next hit within 2 s deal 30% more.',
+  { dodge(p, X) { TXW.open(X, 2, 1); }, dmg(p, o, k, opt, X) { if (!opt.dot && TXW.live(X)) { TXW.use(X); return 1.3; } } });
+// FIGHTER · Muay Thai
+txAdd('fighter', 1, 1, 'xteep', 'Clinch Knee', 'Landing a Roundhouse resets the Teep cooldown (once every 4 s).',
+  { keys: ['f4'], cast(p, k, X) { if (!(X.cd > txNow())) { X.cd = txNow() + 4; if (p.cds) p.cds.f3 = 0; } } });
+txAdd('fighter', 1, 2, 'xthai', 'Thai Clinch', 'Hitting the same monster 6 times within 4 s slows it by 25% for 2 s.',
+  { hit(p, o, k, opt, X) { if (X.o !== o || txNow() - (X.t0 || 0) > 4) { X.o = o; X.t0 = txNow(); X.c = 0; } if (++X.c >= 6) { X.c = 0; X.t0 = txNow(); o.slowT = Math.max(o.slowT || 0, 2); o.slowAmt = Math.max(o.slowAmt || 0, 0.25); txSay(p, 'CLINCH', '#ffb04a'); } } });
+// FIGHTER · Counter Puncher
+txAdd('fighter', 2, 2, 'xrope', 'Rope-a-Dope', 'Taking a hit cuts 1.5 s from the Parry cooldown (once every 3 s).',
+  { hurt(p, d, X) { if (!(X.cd > txNow())) { X.cd = txNow() + 3; txCut(p, 'parry', 1.5); } } });
+// BARD
+txAdd('bard', 0, 2, 'xlinger', 'Lingering Chord', 'After a Piercing Chord, your hits deal 10% more for 4 s.',
+  { keys: ['bq'], cast(p, k, X) { TXW.open(X, 4); }, dmg: (p, o, k, opt, X) => TXW.live(X) ? 1.1 : 1 });
+txAdd('bard', 1, 1, 'xpitch', 'Perfect Pitch', 'Playing a Wandering Note cuts 1.5 s from Piercing Chord.',
+  { keys: ['be'], cast(p) { txCut(p, 'bq', 1.5); } });
+txAdd('bard', 1, 2, 'xfinale', 'Grand Finale', 'Encore resets Piercing Chord and Wandering Note.',
+  { keys: ['encore'], cast(p) { if (p.cds) { p.cds.bq = 0; p.cds.be = 0; } txSay(p, 'FINALE', '#c9a0ff'); } });
+txAdd('bard', 2, 2, 'xshow', 'Showstopper', 'Rolling through an attack thrills the crowd: +10% damage for 3 s.',
+  { dodge(p, X) { TXW.open(X, 3); txSay(p, 'BRAVO!', '#ffd84a'); }, dmg: (p, o, k, opt, X) => TXW.live(X) ? 1.1 : 1 });
+// HEXER
+txAdd('hexer', 0, 1, 'xdoom', 'Creeping Doom', 'You deal 8% more damage to cursed monsters.',
+  { dmg: (p, o) => o.curseT > 0 ? 1.08 : 1 });
+txAdd('hexer', 0, 2, 'xwither', 'Withering Touch', 'Your hits slow cursed monsters by 15% for 1.5 s.',
+  { hit(p, o) { if (o.curseT > 0) { o.slowT = Math.max(o.slowT || 0, 1.5); o.slowAmt = Math.max(o.slowAmt || 0, 0.15); } } });
+txAdd('hexer', 1, 2, 'xtheory', 'Chaos Theory', 'Casting Chaos Bolt resets the Shadow Orb cooldown.',
+  { keys: ['chaos'], cast(p) { if (p.cds) p.cds.horb = 0; } });
+txAdd('hexer', 2, 2, 'xvoid', 'Void Step', 'Placing a portal wraps you in the void: you take 15% less damage for 3 s.',
+  { keys: ['portal'], cast(p, k, X) { TXW.open(X, 3); }, taken: (p, d, h, X) => TXW.live(X) ? 0.85 : 1 });
+// DRUID
+txAdd('druid', 0, 2, 'xunyield', 'Unyielding', 'In bear form every hit you take gives +4% damage for 5 s (up to 5 stacks).',
+  { hurt(p, d, X) { if (p.form === 'bear') { X.s = Math.min(5, (X.until > txNow() ? X.s || 0 : 0) + 1); X.until = txNow() + 5; } }, dmg: (p, o, k, opt, X) => X.until > txNow() ? 1 + 0.04 * (X.s || 0) : 1 });
+txAdd('druid', 1, 2, 'xscent', 'Blood Scent', 'In wolf form you deal 10% more damage to bleeding monsters.',
+  { dmg: (p, o) => p.form === 'wolf' && o.bleedT > 0 ? 1.1 : 1 });
+txAdd('druid', 2, 2, 'xthermal', 'Thermals', 'In eagle form you fly 10% faster.',
+  { speed: p => p.form === 'eagle' ? 1.1 : 1 });
+// WITCH HUNTER
+txAdd('whunter', 0, 1, 'xsteady', 'Steady Aim', 'After standing still for 0.6 s your hits deal 8% more until you move.',
+  { dmg: (p, o, k, opt, X) => txStill(p, X, 0.6) ? 1.08 : 1 });
+txAdd('whunter', 0, 2, 'xmomentum', 'Hunter\'s Momentum', 'Strafe and Leap feed each other: casting one cuts 2 s from the other.',
+  { keys: ['strafe', 'wleap'], cast(p, k) { txCut(p, k === 'strafe' ? 'wleap' : 'strafe', 2); } });
+txAdd('whunter', 1, 2, 'xfleche', 'Flèche', 'After a Leap, your next three hits within 4 s deal 12% more.',
+  { keys: ['wleap'], cast(p, k, X) { TXW.open(X, 4, 3); }, dmg(p, o, k, opt, X) { if (!opt.dot && TXW.live(X)) { TXW.use(X); return 1.12; } } });
+txAdd('whunter', 2, 2, 'xbait', 'Baited Ground', 'You deal 10% more damage to slowed monsters.',
+  { dmg: (p, o) => o.slowT > 0 ? 1.1 : 1 });
+// NECROMANCER
+txAdd('necro', 0, 1, 'xfeast', 'Grave Feast', 'Killing a monster harvests 6 extra souls.',
+  { kill(p) { if (p.souls != null) p.souls = Math.min(100, p.souls + 6); } });
+txAdd('necro', 0, 2, 'xcommand', 'Commander', 'Soul Reaver rallies your undead: their hits deal 15% more for 4 s.',
+  { keys: ['nrv'], cast(p, k, X) { TXW.open(X, 4); }, dmg: (p, o, k, opt, X) => opt.minion && TXW.live(X) ? 1.15 : 1 });
+txAdd('necro', 1, 0, 'xstitched', 'Stitched Hide', 'While your abomination walks, you take 6% less damage.',
+  { taken: p => world.minions.some(m => m.owner === p.id && m.kind === 2 && !m.dead) ? 0.94 : 1 });
+txAdd('necro', 1, 1, 'xgorge', 'Gorge', 'Your undead\'s hits heal you for 1.5% of the damage they deal.',
+  { hit(p, o, k, opt, X, d) { if (opt.minion) healP(p, d * 0.015); } });
+txAdd('necro', 1, 2, 'xpatch', 'Patchwork', 'Stitching an abomination gives back 15 souls.',
+  { keys: ['nabom'], cast(p) { if (p.souls != null) p.souls = Math.min(100, p.souls + 15); } });
+txAdd('necro', 2, 1, 'xdoor', 'Death\'s Door', 'You deal 12% more damage to monsters below 30% health.',
+  { dmg: (p, o) => txLow(o, 0.3) ? 1.12 : 1 });
+txAdd('necro', 2, 2, 'xtithe', 'Reaper\'s Tithe', 'Spending souls heals you for 0.15% of your health per soul (a skeleton ≈ 4%).',
+  { souls(p, n) { healP(p, p.stats.maxHp * 0.0015 * n); } });
+// SAMURAI
+txAdd('samurai', 0, 1, 'xkeen', 'Mirror Polish', 'While your blade is in its sharpest stage, you deal 6% more damage.',
+  { dmg: p => p.sharp != null && p.stats.sharpTiers && samTier(p) >= p.stats.sharpTiers - 1 ? 1.06 : 1 });
+txAdd('samurai', 0, 2, 'xclean', 'Clean Cut', 'Hits on a body part that is already broken deal 10% more.',
+  { dmg: (p, o, k) => k && o.parts && o.parts[k] && o.parts[k].broken ? 1.1 : 1 });
+txAdd('samurai', 1, 0, 'xbreath', 'Breath of Wind', 'Every roll cuts 0.6 s from Fade Slash.',
+  { roll(p) { txCut(p, 'fade', 0.6); } });
+txAdd('samurai', 1, 1, 'xsurge', 'Spirit Surge', 'After an Iai, you deal 12% more damage for 4 s.',
+  { keys: ['iai'], cast(p, k, X) { TXW.open(X, 4); txSay(p, 'SURGE', '#9affe0'); }, dmg: (p, o, k, opt, X) => TXW.live(X) ? 1.12 : 1 });
+txAdd('samurai', 1, 2, 'xghost', 'Ghost Step', 'For 1.5 s after a Fade Slash you take 20% less damage.',
+  { keys: ['fade'], cast(p, k, X) { TXW.open(X, 1.5); }, taken: (p, d, h, X) => TXW.live(X) ? 0.8 : 1 });
+txAdd('samurai', 2, 1, 'xunshaken', 'Unshaken', 'Below 40% health you take 10% less damage.',
+  { taken: p => p.hp < p.stats.maxHp * 0.4 ? 0.9 : 1 });
+txAdd('samurai', 2, 2, 'xstance', 'Counter Stance', 'Taking a hit cuts 1 s from Disarm (once every 2 s).',
+  { hurt(p, d, X) { if (!(X.cd > txNow())) { X.cd = txNow() + 2; txCut(p, 'disarm', 1); } } });
+// TRICKSTER
+txAdd('trickster', 0, 1, 'xback', 'Backstab', 'Hits from behind a monster deal 10% more.',
+  { dmg: (p, o) => (p.x - o.x) * (o.face || 1) < 0 ? 1.1 : 1 });
+txAdd('trickster', 0, 2, 'xcuts', 'Thousand Cuts', 'Every sixth hit in a row (no more than 2 s between hits) deals 35% more.',
+  { dmg(p, o, k, opt, X) { if (opt.dot) return; return txCombo(X, 2) % 6 === 0 ? 1.35 : 1; } });
+txAdd('trickster', 1, 1, 'xsmoke', 'Smoke and Mirrors', 'For 2 s after creating a clone you take 25% less damage.',
+  { keys: ['clone'], cast(p, k, X) { TXW.open(X, 2); }, taken: (p, d, h, X) => TXW.live(X) ? 0.75 : 1 });
+txAdd('trickster', 1, 2, 'xphantom', 'Phantom Swap', 'After swapping places, your next two hits within 3 s deal 20% more.',
+  { keys: ['swap'], cast(p, k, X) { TXW.open(X, 3, 2); }, dmg(p, o, k, opt, X) { if (!opt.dot && TXW.live(X)) { TXW.use(X); return 1.2; } } });
+txAdd('trickster', 2, 0, 'xcoin', 'Coin Flip', 'Rolling through an attack has a 50% chance to cut 2 s from Roll the Dice (once a second).',
+  { dodge(p, X) { if (!(X.cd > txNow()) && Math.random() < 0.5) { X.cd = txNow() + 1; txCut(p, 'dice', 2); txSay(p, 'HEADS!', '#ffd84a'); } } });
+txAdd('trickster', 2, 1, 'xroller', 'High Roller', 'While a dice buff is active you move 6% faster.',
+  { speed: p => p.diceT > 0 ? 1.06 : 1 });
+txAdd('trickster', 2, 2, 'xsnake', 'Snake Eyes', 'Roll a 1 or 2 and your next hit within 6 s deals 40% more.',
+  { keys: ['dice'], cast(p, k, X) { X.wait = txNow() + 0.3; }, tick(p, dt, X) { if (X.wait && txNow() > X.wait) { X.wait = 0; if ((p.diceN || 6) <= 2) { TXW.open(X, 6, 1); txSay(p, 'SNAKE EYES', '#9affb0'); } } }, dmg(p, o, k, opt, X) { if (!opt.dot && TXW.live(X)) { TXW.use(X); return 1.4; } } });
+// WIZARD
+txAdd('wizard', 0, 1, 'xdeep', 'Deep Freeze', 'You deal 8% more damage to frozen monsters.',
+  { dmg: (p, o) => txFrozen(o) ? 1.08 : 1 });
+txAdd('wizard', 0, 2, 'xsnap', 'Icy Momentum', 'Hitting a frozen monster cuts 0.25 s from Flurry (at most twice a second).',
+  { hit(p, o, k, opt, X) { if (txFrozen(o) && !(X.cd > txNow())) { X.cd = txNow() + 0.5; txCut(p, 'flurry', 0.25); } } });
+txAdd('wizard', 1, 2, 'xcharge', 'Arcane Charge', 'When an Evocation ends, your spells deal 10% more for 3 s.',
+  { evo(p, X) { TXW.open(X, 3); }, dmg: (p, o, k, opt, X) => TXW.live(X) ? 1.1 : 1 });
+txAdd('wizard', 2, 0, 'xrime', 'Rime Coat', 'For 6 s after casting Remorseless Winter you take 6% less damage.',
+  { keys: ['winter'], cast(p, k, X) { TXW.open(X, 6); }, taken: (p, d, h, X) => TXW.live(X) ? 0.94 : 1 });
+txAdd('wizard', 2, 1, 'xsnowfall', 'Snowfall', 'Casting Remorseless Winter cuts 3 s from Ice Block.',
+  { keys: ['winter'], cast(p) { txCut(p, 'iceblock', 3); } });
+txAdd('wizard', 2, 2, 'xgrasp', 'Winter\'s Grasp', 'Your hits keep frozen monsters frozen 0.15 s longer (up to 1 s extra per freeze).',
+  { hit(p, o, k, opt, X) { if (txFrozen(o)) { if (X.o !== o || o.slowT > (X.base || 0)) { X.o = o; X.add = 0; } if (X.add < 1) { o.slowT += 0.15; X.add += 0.15; } X.base = o.slowT; } } });
+txAdd('wizard', 2, 2, 'xward', 'Glacial Ward', 'Ice Block also cuts 3 s from Remorseless Winter.',
+  { keys: ['iceblock'], cast(p) { txCut(p, 'winter', 3); } });
+// PYROMANIAC
+txAdd('pyro', 0, 1, 'xseismic', 'Seismic', 'Casting Caldera cuts 2 s from Cinderbrand.',
+  { keys: ['pyNova'], cast(p) { txCut(p, 'pyDot', 2); } });
+txAdd('pyro', 0, 2, 'xbranded', 'Marked for Ash', 'You deal 6% more damage to the monster carrying your Cinderbrand.',
+  { dmg: (p, o) => p.pyTarget === o && p.pyTime > 0 ? 1.06 : 1 });
+txAdd('pyro', 1, 1, 'xflashover', 'Flashover', 'Entering Wildfire resets the Caldera cooldown.',
+  { keys: ['pyForm'], cast(p) { if (p.cds) p.cds.pyNova = 0; } });
+txAdd('pyro', 1, 2, 'xfeet', 'Kindled Feet', 'During Wildfire you move 8% faster.',
+  { speed: p => p.pyForm > 0 ? 1.08 : 1 });
+txAdd('pyro', 2, 1, 'xpatient', 'Patient Flame', 'After standing still for 0.8 s your hits deal 7% more until you move.',
+  { dmg: (p, o, k, opt, X) => txStill(p, X, 0.8) ? 1.07 : 1 });
+txAdd('pyro', 2, 2, 'xashen', 'Ashen Ward', 'Casting Cinderbrand shields you for 6% of your health for 4 s.',
+  { keys: ['pyDot'], cast(p) { txShield(p, 0.06, 4); } });
+// SOLDIER
+txAdd('soldier', 0, 1, 'xbreach', 'Breach', 'After a roll, your next three hits within 2 s deal 10% more.',
+  { roll(p, X) { TXW.open(X, 2, 3); }, dmg(p, o, k, opt, X) { if (!opt.dot && TXW.live(X)) { TXW.use(X); return 1.1; } } });
+txAdd('soldier', 0, 2, 'xhold', 'Hold the Line', 'After standing still for 1 s you take 8% less damage until you move.',
+  { taken: (p, d, h, X) => txStill(p, X, 1) ? 0.92 : 1 });
+txAdd('soldier', 1, 1, 'xchain', 'Chain Reaction', 'Calling an Airstrike cuts 2 s from the Frag grenade.',
+  { keys: ['sdWing'], cast(p) { txCut(p, 'sdFrag', 2); } });
+txAdd('soldier', 1, 2, 'xcontam', 'Contamination', 'You deal 8% more damage to burning or poisoned monsters.',
+  { dmg: (p, o) => o.burnT > 0 || o.poisonT > 0 ? 1.08 : 1 });
+txAdd('soldier', 2, 1, 'xclose', 'Danger Close', 'Calling an Orbital strike cuts 3 s from Airstrike.',
+  { keys: ['sdOrb'], cast(p) { txCut(p, 'sdWing', 3); } });
+txAdd('soldier', 2, 2, 'xuplink', 'Drone Uplink', 'Launching the Escort drone makes your hits deal 10% more for 5 s.',
+  { keys: ['sdDrone'], cast(p, k, X) { TXW.open(X, 5); }, dmg: (p, o, k, opt, X) => TXW.live(X) ? 1.1 : 1 });
+// TINKER
+txAdd('tinker', 0, 1, 'xhands', 'Steady Hands', 'After standing still for 0.6 s your hits deal 8% more until you move.',
+  { dmg: (p, o, k, opt, X) => txStill(p, X, 0.6) ? 1.08 : 1 });
+txAdd('tinker', 0, 2, 'xrhythm', 'Reload Rhythm', 'After a Sniper shot, your next four hits within 4 s deal 10% more.',
+  { keys: ['snipe'], cast(p, k, X) { TXW.open(X, 4, 5); }, dmg(p, o, k, opt, X) { if (!opt.dot && TXW.live(X)) { TXW.use(X); return 1.1; } } });
+txAdd('tinker', 1, 0, 'xscrap', 'Scrap Armor', 'You take 1% less damage per spare part you carry (up to 6%).',
+  { taken: p => 1 - 0.01 * Math.min(6, p.parts || 0) });
+txAdd('tinker', 1, 1, 'xrepair', 'Field Repairs', 'Placing a blueprint patches you up for 8% of your health.',
+  { keys: ['turret'], cast(p) { healP(p, p.stats.maxHp * 0.08); txSay(p, 'REPAIRED', '#9affb0'); } });
+txAdd('tinker', 1, 2, 'xsalvage', 'Salvage', 'Killing a monster gives you a spare part.',
+  { kill(p) { p.parts = Math.min(p.stats.partsMax || 12, (p.parts || 0) + 1); } });
+txAdd('tinker', 1, 2, 'xdeploy', 'Rapid Deployment', 'Placing a blueprint cuts 3 s from the Mine.',
+  { keys: ['turret'], cast(p) { txCut(p, 'mine', 3); } });
+txAdd('tinker', 2, 1, 'xblast', 'Blast Shield', 'For 2 s after placing or blowing a mine you take 20% less damage.',
+  { keys: ['mine'], cast(p, k, X) { TXW.open(X, 2); }, taken: (p, d, h, X) => TXW.live(X) ? 0.8 : 1 });
+txAdd('tinker', 2, 2, 'xdet', 'Chain Detonation', 'Each mine cuts 1.5 s from the Sniper shot.',
+  { keys: ['mine'], cast(p) { txCut(p, 'snipe', 1.5); } });
+// DEATH KNIGHT
+txAdd('dknight', 0, 1, 'xterror', 'Terror', 'You deal 8% more damage to slowed monsters.',
+  { dmg: (p, o) => o.slowT > 0 ? 1.08 : 1 });
+txAdd('dknight', 0, 2, 'xwhirl', 'Dread Momentum', 'Each Reaping Whirl cuts 1.5 s from Slam.',
+  { keys: ['reap'], cast(p) { txCut(p, 'dslam', 1.5); } });
+txAdd('dknight', 1, 1, 'xsoulfire', 'Soul Fire', 'Each Slam cuts 1.5 s from Skull.',
+  { keys: ['dslam'], cast(p) { txCut(p, 'skull', 1.5); } });
+txAdd('dknight', 1, 2, 'xbone', 'Bone Shield', 'Throwing a Skull shields you for 5% of your health for 3 s.',
+  { keys: ['skull'], cast(p) { txShield(p, 0.05, 3); } });
+txAdd('dknight', 2, 2, 'xhooves', 'Thunderous Hooves', 'While mounted you take 8% less damage.',
+  { taken: p => p.mountT > 0 ? 0.92 : 1 });
+// ---------- 2d) talent screen polish ----------
+{
+  const st = document.createElement('style');
+  st.textContent = `
+.tier.three{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.tier.three .node{padding:6px 6px 7px;font-size:12px;min-height:52px}
+.node.tx{position:relative}
+.node.tx::after{content:'';position:absolute;top:6px;right:6px;width:6px;height:6px;background:var(--tc);transform:rotate(45deg);opacity:.75;box-shadow:0 0 0 1px #0d1411}
+.node.tx.locked::after{opacity:.25}
+.tree h3 span b{color:var(--bone);font-weight:600}
+#tal-detail .tx-tag{display:inline-block;margin-left:8px;padding:0 5px;font-size:10px;letter-spacing:.12em;color:#0d1411;background:var(--tc,#c8a040);vertical-align:2px}
+`;
+  document.head.appendChild(st);
+  const _b = buildTalentUI;
+  buildTalentUI = function () {
+    const r = _b.apply(this, arguments);
+    document.querySelectorAll('#trees .tier').forEach(row => row.classList.toggle('three', row.children.length >= 3));
+    for (const t of classTalents(save.cls)) if (t.tx) { const b = $('tal-' + t.id); if (b) { b.classList.add('tx'); b.title = 'Mechanic talent'; } }
+    return r;
+  };
+  const _r = refreshTalentUI;
+  refreshTalentUI = function () {
+    const r = _r.apply(this, arguments), p = localPlayer(); if (!p) return r;
+    TREES[p.cls].forEach((T, ti) => { const el = $('tp' + ti); if (!el) return; const tot = classTalents(p.cls).filter(t => t.tree === ti).reduce((s, t) => s + t.max, 0); el.innerHTML = `<b>${treePoints(p.talents, ti, p.cls)}</b> / ${tot} pts`; });
+    return r;
+  };
+  const _sd = showDetail;
+  showDetail = function (t) {
+    const r = _sd.apply(this, arguments);
+    if (t && t.tx) { const b = $('tal-detail').querySelector('b'); if (b && !b.querySelector('.tx-tag')) { const tree = $('tal-' + t.id) && $('tal-' + t.id).closest('.tree'); b.insertAdjacentHTML('beforeend', '<span class="tx-tag">MECHANIC</span>'); if (tree) $('tal-detail').style.setProperty('--tc', getComputedStyle(tree).getPropertyValue('--tc')); } }
+    return r;
+  };
+}
 /*FROST_END*/
 {
   const paintClone=drawClone,paintScope=drawDeadeyeScope;
