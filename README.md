@@ -1,2 +1,20 @@
-# big-game-hunters
-Vibecoding
+# Big Game Hunters
+
+Pixel-art co-op monster hunting game. The whole game is one file: **`index.html`**.
+
+## Play
+Open `index.html` in a browser. For co-op, every player needs the same version (it is in the browser tab title).
+
+## Get the newest version
+GitHub Desktop: pick `big-game-hunters`, then **Fetch origin**, then **Pull origin**. Reload the game tab.
+
+## Go back to an older version
+Every version is one commit with a tag (`v21` to now). In GitHub Desktop: **History**, right-click the version, **Checkout commit**. To return, switch back to the `main` branch.
+
+## Rules for whoever adds a version (Claude, Codex, people)
+1. Pull first and build on the newest `index.html`.
+2. One version = one commit on `main`. Message: `vNN: short title`. Tag it `vNN`.
+3. Replace `index.html`; do not add `big-game-hunters-vNN.html` copies. Git keeps the old ones.
+4. Put the change notes in `docs/versions/vNN.md`.
+5. Raise `NET_V` when the multiplayer data changes.
+6. This repository is public: no passwords, keys or raw asset packs.
