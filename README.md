@@ -5,6 +5,9 @@ Pixel-art co-op monster hunting game. The whole game is one file: **`index.html`
 ## Play
 Open `index.html` in a browser. For co-op, every player needs the same version (it is in the browser tab title).
 
+## Test version
+`dev.html` is a test version of the next big change (v75: connected maps). It keeps its own save: the first start copies your normal one and never changes it. For co-op, everybody opens `dev.html`.
+
 ## Get the newest version
 GitHub Desktop: pick `big-game-hunters`, then **Fetch origin**, then **Pull origin**. Reload the game tab.
 
