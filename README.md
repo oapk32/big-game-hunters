@@ -6,7 +6,10 @@ Pixel-art co-op monster hunting game. The whole game is one file: **`index.html`
 Open `index.html` in a browser. For co-op, every player needs the same version (it is in the browser tab title).
 
 ## Test version
-`dev.html` is a test version of the next big change (v76: connected maps, the new workbench and the Paragon star map). It keeps its own save: the first start copies your normal one and never changes it. For co-op, everybody opens `dev.html`.
+`dev.html` is a test version of the next big change (v77: connected maps, the new workbench, the Paragon star map, rare finds and dark dialogs). It keeps its own save: the first start copies your normal one and never changes it. For co-op, everybody opens `dev.html`.
+
+## Paragon planner
+`planner.html` plans builds for the Paragon star map of the test version. Open it in a browser; builds can be saved and shared as a code.
 
 ## Get the newest version
 GitHub Desktop: pick `big-game-hunters`, then **Fetch origin**, then **Pull origin**. Reload the game tab.
