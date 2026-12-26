@@ -44,13 +44,14 @@ Added without being asked for: the tanner's yard, the stable yard and the slain 
 |---|---|---|
 | nearest Eclipse | 30 | 25 |
 | any Eclipse from any start | 30-39 | 25-34 |
-| Eclipse + Great Star, cheapest | 37 | 32 |
-| Eclipse + Great Star, dearest | over 50 for many | 50 (all 216 pairs fit) |
-| two Eclipses | none fit | 42-58, 36 of 90 pairs fit in 50 |
+| Eclipse + Great Star | 42-55, 114 of 216 pairs fit in 50 | 32-50, all 216 fit |
+| two Eclipses | 57-68, none of 90 fits | 42-58, 27 of 90 fit |
 | ways that meet in the middle of an arm | 3 | 5 |
 
+Prices are what you pay when you simply click both stars. With a cleverly shared way, 36 of the 90 pairs of Eclipses fit (`q/pgrules.js`).
+
 - **At most two big stars** (Great Stars and Eclipses counted together) is now a rule: `PGT.BIG = 2`, `bigs()`, `full()`, checked in `path()` and `reach()` (so the host checks it too). The panel counts them, a third one says to give one back first. Before it was only a matter of price, and three Great Stars did fit into 48 points.
-- No star was removed, 24 road stars were added at the END of the list (552 → 576). Saved builds keep every star; whoever had an Eclipse keeps it and gets 5 points back.
+- No star was removed, 24 road stars were added at the END of the list (552 → 576). The numbering stayed, so saved builds open. Whoever had an Eclipse keeps it; the 5 stars that are no longer on its way are given back as free points.
 
 **Balance:** measured with `q/stardps.js` (all 21 classes, all talents). Great Stars about +7 % damage each. Eclipses: Black Sun +15-18 %, Boss Soul +14-16 %, Red Eye +13 % on average, Three Elements was +22-24 %.
 
@@ -59,13 +60,14 @@ Added without being asked for: the tanner's yard, the stable yard and the slain 
 
 ## 5. Performance
 
-Same scenes, same machine without a graphics card, milliseconds of work per picture:
+Same scenes, same machine without a graphics card, two runs each, one after the other:
 
 | Scene | v83 | v84 |
 |---|---|---|
-| zombie horde, Necromancer | 8.4 (56 fps, 22 slow pictures) | 6.3 (60 fps, 4 slow) |
-| Red Dragon, Barbarian | 10.5 (46 fps, 43 slow) | 6.3 (60 fps, 4 slow) |
-| Paragon sky open | 90 % of a core | 27 % |
+| zombie horde, Necromancer: work per picture | 8.4 / 9.0 ms | 7.8 / 7.2 ms (about -14 %) |
+| Red Dragon, Barbarian: work per picture | 9.7 / 9.8 ms | 8.0 / 8.4 ms (about -16 %) |
+| pictures over 16 ms in these four runs | 105 | 63 |
+| Paragon sky open: processor busy | 74-79 % | 34-39 % |
 
 What changed: sizes of the HUD are read once every 250 ms at the start of a picture (`FRAME_READ`) instead of in the middle of drawing; ground marks are written into a buffer instead of dot by dot; cracks are drawn once (`crackPic`); the text layer does not set the same font again; the tiny end of the impact zoom is skipped; behind the Paragon sky the world is not drawn; the sky itself draws 30 pictures a second while nothing moves.
 
