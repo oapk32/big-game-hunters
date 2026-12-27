@@ -6,7 +6,10 @@ Pixel-art co-op monster hunting game. The whole game is one file: **`index.html`
 Open `index.html` in a browser. For co-op, every player needs the same version (it is in the browser tab title).
 
 ## Test version
-`dev.html` is a test version of the next big change (v85: comic portraits for everybody in town, potions and Varg's steroids in the Colosseum, a crooked town under siege, the Colosseum through Varg Ironjaw, shorter ways to the outer Paragon stars, connected maps, the new workbench, the Paragon star map with its outer ring, rare finds, legendary gear, dark dialogs, the Stormhorn skin and two new champion techniques for the Shaman, living health orbs with an experience bar, natural shores, a task for every monster). It keeps its own save: the first start copies your normal one and never changes it. For co-op, everybody opens `dev.html`.
+`dev.html` is a test version of the next big change (v86: the Paladin's Judgement, new difficulty numbers, cheaper Paragon levels, the game as a Windows app, comic portraits for everybody in town, potions and Varg's steroids in the Colosseum, a crooked town under siege, the Colosseum through Varg Ironjaw, shorter ways to the outer Paragon stars, connected maps, the new workbench, the Paragon star map with its outer ring, rare finds, legendary gear, dark dialogs, the Stormhorn skin and two new champion techniques for the Shaman, living health orbs with an experience bar, natural shores, a task for every monster). It keeps its own save: the first start copies your normal one and never changes it. For co-op, everybody opens `dev.html`.
+
+## The Windows app
+`app/` turns the test version into its own app: own window, full screen, **Quit game**, and at every start it takes the newest `dev.html` from here by itself. How to build the installer: `docs/versions/v86-dev.md`. Progress from the browser moves with Settings → **Export save** and, in the app, **Import save**.
 
 ## Paragon planner
 `planner.html` plans builds for the Paragon star map of the test version. Open it in a browser; builds can be saved and shared as a code.
@@ -22,5 +25,5 @@ Every version is one commit, and its title starts with the version number (`v21`
 2. One version = one commit on `main`. Message: `vNN: short title`.
 3. Replace `index.html`; do not add `big-game-hunters-vNN.html` copies. Git keeps the old ones.
 4. Put the change notes in `docs/versions/vNN.md`.
-5. Raise `NET_V` when the multiplayer data changes.
+5. Raise `NET_V` when the multiplayer data changes. After every new `dev.html` run `node app/build.js --info build.json` and commit both, otherwise the app keeps the old version.
 6. This repository is public: no passwords, keys or raw asset packs.

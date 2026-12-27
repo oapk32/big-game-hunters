@@ -1,0 +1,9 @@
+{
+  "name": "big-game-hunters",
+  "productName": "Big Game Hunters",
+  "version": "1.0.0",
+  "description": "Big Game Hunters, the game as its own app",
+  "author": "oapk32",
+  "private": true,
+  "main": "main.js"
+}
