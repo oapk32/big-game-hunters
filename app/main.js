@@ -4,7 +4,7 @@ const { app, BrowserWindow, protocol, net, shell, ipcMain, Menu, session, screen
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 
 const TEST = app.isPackaged ? {} : process.env; // only the unpacked app of a developer listens to these
-const REPO = TEST.BGH_REPO || 'https://raw.githubusercontent.com/oapk32/big-game-hunters/main/'; // build.json + dev.html
+const REPO = TEST.BGH_REPO || 'https://raw.githubusercontent.com/oapk32/bgh-65422ddaccfc/main/'; // build.json + dev.html
 const ORIGIN = 'app://game', T_CHECK = 5000, T_STALL = 12000;
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 
